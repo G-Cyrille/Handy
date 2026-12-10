@@ -778,6 +778,12 @@ async showMainWindowCommand() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Whether `--no-tray` was passed; the settings page then treats the tray as off.
+ */
+async isNoTrayFlagSet() : Promise<boolean> {
+    return await TAURI_INVOKE("is_no_tray_flag_set");
+},
 async cancelOperation() : Promise<void> {
     await TAURI_INVOKE("cancel_operation");
 },
@@ -878,21 +884,6 @@ async initializeEnigo() : Promise<Result<null, string>> {
 async initializeShortcuts() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("initialize_shortcuts") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Clears Handy's macOS grant for `permission` before asking for it. A grant is
- * tied to the app's code signature, so after an update the old entry stays in
- * System Settings without matching the new build: macOS neither honors it nor
- * asks again, and onboarding waits forever (#1618). Only called while the
- * permission reads as not granted, so there is no working grant to lose.
- */
-async resetMacosPermission(permission: MacPermission) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("reset_macos_permission", { permission }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1581,10 +1572,6 @@ export type LanguageStatus =
  */
 { kind: "auto_unavailable"; language: string; reason: AutoUnavailableReason }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
-/**
- * A macOS privacy permission Handy asks for during onboarding.
- */
-export type MacPermission = "accessibility" | "microphone"
 export type MeetingDetail = { session: Session; segments: Segment[]; has_more: boolean; total_segments: number; track_stats: TrackStats[]; insights: MeetingInsights }
 export type MeetingInsights = { summary: string; suggestions: MeetingSuggestion[]; error: string | null; provider: string; model: string }
 export type MeetingLibraryItem = { session: Session; title: string; folder: string; summary: string }
