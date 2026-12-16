@@ -245,6 +245,14 @@ Access debug features: `Cmd+Shift+D` (macOS) or `Ctrl+Shift+D` (Windows/Linux)
 - **Linux**: Vulkan, limited Wayland support, overlay uses GTK layer shell (disable with `HANDY_NO_GTK_LAYER_SHELL=1`)
 - **Nix/NixOS**: the Nix package sets `HANDY_DISABLE_UPDATER=1` to force-disable the self-updater at runtime without touching the persisted setting (self-update can't work against an immutable `/nix/store`)
 
+Before building or installing a local macOS app bundle, relaunching the packaged
+daily-driver app, or diagnosing missing Microphone, Accessibility or Screen
+Recording permissions, read [docs/macos-permissions.md](docs/macos-permissions.md).
+It is the fork's authoritative procedure for preserving the signed identity,
+comparing designated requirements, launching through macOS before external CLI
+triggers, and diagnosing permissions without a routine TCC reset. The app's
+display name alone is not its permission identity.
+
 ## Troubleshooting
 
 See the [Troubleshooting](README.md#troubleshooting) section in README.md.
@@ -275,6 +283,7 @@ See the [Troubleshooting](README.md#troubleshooting) section in README.md.
 - Every validated change ships end to end, with no confirmation request: a fix,
   a feature or an upstream update is committed, integrated into
   `personal/main`, pushed to `origin` with `main` and its branches, then
-  installed into the daily-driver app `/Applications/Handy Screenshot Test.app`.
-  Stop before the push and the install only when Cyrille asks for local-only
-  work. A local commit or a push alone leaves the work unfinished.
+  installed into the daily-driver app `/Applications/Handy Screenshot Test.app`
+  when it changes the app; a documentation-only change ends at the push. Stop
+  before the push and the install only when Cyrille asks for local-only work.
+  A local commit or a push alone leaves the work unfinished.

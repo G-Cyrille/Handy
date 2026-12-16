@@ -1,5 +1,10 @@
 # Réunions dans Handy Screenshot Test
 
+Pour toute nouvelle installation, suivre
+[la procédure de conservation des permissions macOS](macos-permissions.md).
+Les sections datées ci-dessous sont des comptes-rendus historiques, pas la
+procédure active ni une instruction de reconstruire un ancien worktree.
+
 ## Mise à jour du 1 novembre 2026
 
 L'app installée dans `/Applications/Handy Screenshot Test.app` combine
@@ -45,7 +50,7 @@ Sauvegarde locale du bundle précédent et du profil complet :
 Installation demandée et effectuée le 20 octobre 2026.
 Code installé : `8237703`, branche `feat/meetings-screenshot`.
 
-## Version utilisée pour la suite
+### Version utilisée le 20 octobre
 
 - App : `/Applications/Handy Screenshot Test.app`.
 - Sources : `/Users/cyrillegrossholtz/Documents/dev/AI/HandyFork/target/meetings-worktree`.
@@ -58,7 +63,7 @@ Code installé : `8237703`, branche `feat/meetings-screenshot`.
 Le worktree est durable, sous le dossier `target/` ignoré du checkout initial.
 L'ancien worktree de `/tmp` avait perdu ses sources lors d'un nettoyage.
 
-## Construction et mise à jour
+### Construction du 20 octobre
 
 Depuis le worktree durable, avec sa configuration personnelle ignorée copiée
 depuis le checkout initial :
@@ -75,11 +80,12 @@ le produit `Handy Meetings Dev` reste isolé par `test_build::isolate_config`.
 Les scripts `scripts/meetings/build-test.py` et `control.py` concernent toujours
 le profil isolé et ne pilotent pas l'app quotidienne installée.
 
-Après construction, quitter seulement Screenshot Test, sauvegarder son bundle et
-son profil, copier le nouveau bundle, vérifier sa signature puis le lancer avec
-`open -n '/Applications/Handy Screenshot Test.app'`. Aucune remise à zéro TCC.
+L'installation du 20 octobre a conservé l'identité signée, sauvegardé le bundle
+et le profil, puis vérifié la copie avant son lancement via macOS. Aucune remise
+à zéro TCC. Pour une nouvelle installation, utiliser la procédure active liée
+en tête de ce document.
 
-## Vérification du 20 octobre
+### Vérification du 20 octobre
 
 - `cargo test --lib` : 326 réussis, 0 échec, 16 ignorés.
 - `cargo clippy -- -D warnings` : réussi pour les cibles livrées.
