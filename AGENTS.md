@@ -230,6 +230,14 @@ Access debug features: `Cmd+Shift+D` (macOS) or `Ctrl+Shift+D` (Windows/Linux)
 - **Linux**: OpenBLAS + Vulkan, limited Wayland support, overlay uses GTK layer shell (disable with `HANDY_NO_GTK_LAYER_SHELL=1`)
 - **Nix/NixOS**: the Nix package sets `HANDY_DISABLE_UPDATER=1` to force-disable the self-updater at runtime without touching the persisted setting (self-update can't work against an immutable `/nix/store`)
 
+Before building or installing a local macOS app bundle, relaunching the packaged
+daily-driver app, or diagnosing missing Microphone, Accessibility or Screen
+Recording permissions, read [docs/macos-permissions.md](docs/macos-permissions.md).
+It is the fork's authoritative procedure for preserving the signed identity,
+comparing designated requirements, launching through macOS before external CLI
+triggers, and diagnosing permissions without a routine TCC reset. The app's
+display name alone is not its permission identity.
+
 ## Troubleshooting
 
 See the [Troubleshooting](README.md#troubleshooting) section in README.md.

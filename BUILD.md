@@ -95,6 +95,10 @@ bun tauri dev
 
 ### 4. Build for Production
 
+For this fork's daily-driver macOS bundle, follow
+[the permission-preserving procedure](docs/macos-permissions.md) instead of the
+default build below. Its stable local signing configuration must be preserved.
+
 ```bash
 bun run tauri build
 ```
@@ -133,32 +137,22 @@ Resources only need re-copying if they change upstream (new icons, sounds, model
 
 ### macOS Accessibility remains enabled after a local rebuild
 
-Local builds use the ad-hoc `signingIdentity: "-"`. A rebuild can have a new macOS code
-identity while the old **System Settings > Privacy & Security > Accessibility** entry
-remains visibly enabled, leaving Handy on `Waiting...`.
+The default Tauri config uses ad-hoc `signingIdentity: "-"`. Its designated
+requirement can change after a rebuild while an old Accessibility entry remains
+visibly enabled. This is not the signing configuration used for this fork's
+installed `Handy Screenshot Test.app`.
 
-After installing the final bundle at `/Applications/Handy.app`, quit Handy, clear only its
-stale Accessibility record, then reopen it:
+For the fork, follow [the macOS permissions procedure](docs/macos-permissions.md)
+before changing anything. Compare the old and new designated requirements,
+bundle identifiers and entitlements. Also check how the running instance was
+launched: a direct first launch of the internal binary from a terminal or agent
+can have a different permission context than Finder/LaunchServices.
 
-```bash
-osascript -e 'tell application id "com.pais.handy" to quit' || true
-tccutil reset Accessibility com.pais.handy
-open /Applications/Handy.app
-```
-
-Grant Accessibility again when prompted. This does not reset Microphone or other TCC
-services, and official releases normally do not need it.
-
-For optional diagnosis, compare the designated requirements of the previous and rebuilt
-bundles:
-
-```bash
-codesign -dr - /path/to/previous/Handy.app 2>&1
-codesign -dr - /Applications/Handy.app 2>&1
-```
-
-An ad-hoc requirement contains a `cdhash`; a changed requirement confirms the rebuild is
-not covered by the old grant. The reset procedure does not require this check.
+A valid signature or an unchanged display name does not prove that permissions
+are granted. Verify them after a normal bundle launch. A TCC reset is not part
+of a rebuild or update; it requires Cyrille's explicit approval for the specific
+service and bundle, after diagnosis. Do not apply a reset for `com.pais.handy`
+to repair the separately identified Screenshot Test app.
 
 See [issue #1618](https://github.com/cjpais/Handy/issues/1618) for the related onboarding
 and stale-permission report.

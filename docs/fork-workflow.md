@@ -165,14 +165,10 @@ upstream intégré, les commits publiés, les checks et les divergences restante
 ## Installation macOS, seulement sur demande
 
 Une synchronisation Git ne remplace pas l'app installée. Pour mettre à jour
-`/Applications/Handy Screenshot Test.app`, partir du `personal/main` validé et
-utiliser la configuration ignorée `src-tauri/tauri.screenshot-test.conf.json`.
-Elle est propre à chaque worktree : copier la configuration existante si elle
-manque, en conservant son bundle identifier et son identité Apple Development.
-
-Suivre [la procédure de build et de sauvegarde](meetings-screenshot-test.md).
-Comparer les designated requirements, sauvegarder l'app et son profil, quitter
-uniquement l'app concernée, installer et vérifier le bundle signé, puis le lancer
-normalement via macOS. Ne pas remplacer le build combiné par une release
-officielle qui ne contient pas les fonctionnalités du fork. Les resets TCC ne
-font pas partie d'une mise à jour normale.
+`/Applications/Handy Screenshot Test.app`, suivre obligatoirement
+[la procédure de conservation des permissions](macos-permissions.md), depuis le
+`personal/main` validé. Elle couvre la configuration signée propre au worktree,
+les comparaisons avant remplacement, la sauvegarde et le lancement du bundle
+avant les commandes OpenLogi ou CLI. Le
+[compte-rendu des installations](meetings-screenshot-test.md) garde les versions
+et les vérifications historiques, pas la procédure active.

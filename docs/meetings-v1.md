@@ -5,6 +5,10 @@ Capture audio macOS 15 minimum. Pas de vidéo, de diarization individuelle ni d�
 
 ## Lancer le build isolé sur ce Mac
 
+Avant de construire ou lancer ce bundle, lire
+[la procédure macOS](macos-permissions.md#builds-de-développement-isolés).
+Le profil de données est isolé, mais pas l'identité TCC partagée sur ce Mac.
+
 Depuis `/private/tmp/HandyFork-meetings` :
 
 ```sh
@@ -15,8 +19,10 @@ open -n 'src-tauri/target/debug/bundle/macos/Handy Meetings Dev.app'
 
 Le script de build lit la configuration personnelle ignorée du checkout initial,
 sans l’écrire ni afficher son identité de signature. À la demande de Cyrille,
-le bundle réutilise la coquille signée `com.pais.handy.screenshot-test` et ses
-permissions macOS existantes. Le nom reste **Handy Meetings Dev**.
+le bundle réutilise l'identité signée `com.pais.handy.screenshot-test` pour
+permettre la réutilisation de ses autorisations existantes. Vérifier les droits
+effectifs après le lancement ; le nom **Handy Meetings Dev** n'est pas à lui
+seul une identité de permission.
 
 Avant l’initialisation de Tauri, le profil Réunions prend l’identifiant runtime
 `com.pais.handy.meetings-dev`. Données, historique, logs, IPC et raccourcis restent
