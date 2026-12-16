@@ -12,7 +12,8 @@ use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay::{OverlayCaptureMode, OverlayModePayload, OverlaySentPayload};
 use crate::screenshot::{CapturedScreenshot, ScreenshotContext};
 use crate::settings::{
-    get_settings, AppSettings, OverlayStyle, ScreenshotCaptureScope, APPLE_INTELLIGENCE_PROVIDER_ID,
+    get_settings, write_settings, AppSettings, OverlayStyle, PostProcessActionMode,
+    ScreenshotCaptureScope, APPLE_INTELLIGENCE_PROVIDER_ID,
 };
 use crate::shortcut;
 use crate::t3_code;
@@ -28,10 +29,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
 
 /// How a dictation ended.
@@ -115,6 +116,112 @@ const POST_PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// doesn't reset the tray or hide the overlay of a newer one.
 static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 
+/// Mode of the active recording session. For the Post-Processing shortcut, this
+/// can be rotated live while recording via `cycle_active_capture_mode`.
+static ACTIVE_CAPTURE_MODE: Lazy<Mutex<OverlayCaptureMode>> =
+    Lazy::new(|| Mutex::new(OverlayCaptureMode::Transcribe));
+
+/// Whether the current recording session already captured all active displays.
+static SESSION_HAS_ALL_MONITORS_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+fn overlay_mode_for_action(mode: PostProcessActionMode) -> OverlayCaptureMode {
+    match mode {
+        PostProcessActionMode::PostProcess => OverlayCaptureMode::PostProcess,
+        PostProcessActionMode::T3NewThread => OverlayCaptureMode::T3NewThread,
+        PostProcessActionMode::T3ContinueThread => OverlayCaptureMode::T3ContinueThread,
+    }
+}
+
+fn action_mode_for_overlay(mode: OverlayCaptureMode) -> Option<PostProcessActionMode> {
+    match mode {
+        OverlayCaptureMode::Transcribe => None,
+        OverlayCaptureMode::PostProcess => Some(PostProcessActionMode::PostProcess),
+        OverlayCaptureMode::T3NewThread => Some(PostProcessActionMode::T3NewThread),
+        OverlayCaptureMode::T3ContinueThread => Some(PostProcessActionMode::T3ContinueThread),
+    }
+}
+
+fn is_t3_mode(mode: OverlayCaptureMode) -> bool {
+    matches!(
+        mode,
+        OverlayCaptureMode::T3NewThread | OverlayCaptureMode::T3ContinueThread
+    )
+}
+
+fn build_overlay_mode_payload(
+    settings: &AppSettings,
+    mode: OverlayCaptureMode,
+    can_cycle: bool,
+) -> OverlayModePayload {
+    let include_screenshots = if is_t3_mode(mode) {
+        settings.t3_code_include_screenshots
+    } else if mode == OverlayCaptureMode::PostProcess {
+        settings.screenshot_context_enabled
+    } else {
+        false
+    };
+    let thread_title = if mode == OverlayCaptureMode::T3ContinueThread {
+        let title = settings.t3_code_last_thread_title.trim();
+        if !title.is_empty() {
+            Some(title.to_string())
+        } else {
+            let id = settings.t3_code_last_thread_id.trim();
+            (!id.is_empty()).then(|| id.chars().take(12).collect())
+        }
+    } else {
+        None
+    };
+    OverlayModePayload {
+        mode,
+        thread_title,
+        include_screenshots,
+        can_cycle,
+    }
+}
+
+/// Rotate the active Post-Processing capture mode (`IA` → `T3 New` → `T3 Continue` → `IA`)
+/// while recording, persisting the choice for subsequent recordings too.
+#[tauri::command]
+#[specta::specta]
+pub fn cycle_active_capture_mode(app: AppHandle) -> Result<OverlayCaptureMode, String> {
+    let next_action = {
+        let mut guard = ACTIVE_CAPTURE_MODE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(current_action) = action_mode_for_overlay(*guard) else {
+            return Ok(*guard);
+        };
+        let next = current_action.next();
+        *guard = overlay_mode_for_action(next);
+        next
+    };
+
+    let mut settings = get_settings(&app);
+    settings.post_process_action_mode = next_action;
+    let next_overlay = overlay_mode_for_action(next_action);
+
+    // Ensure visual context is captured if the user switched into a mode that
+    // needs screenshots and we don't already have the required capture.
+    if is_t3_mode(next_overlay)
+        && settings.t3_code_include_screenshots
+        && !SESSION_HAS_ALL_MONITORS_CAPTURE.load(Ordering::SeqCst)
+    {
+        app.state::<ScreenshotContext>().begin_capture(
+            ScreenshotCaptureScope::AllMonitors,
+            settings.screenshot_cursor_highlight,
+            settings.screenshot_focus_highlight,
+        );
+        SESSION_HAS_ALL_MONITORS_CAPTURE.store(true, Ordering::SeqCst);
+    }
+
+    let payload = build_overlay_mode_payload(&settings, next_overlay, true);
+    write_settings(&app, settings);
+    set_overlay_mode(&app, payload);
+    let _ = app.emit("post-process-action-mode-changed", next_action);
+    debug!("Rotated active capture mode to {:?}", next_overlay);
+    Ok(next_overlay)
+}
+
 /// Drop guard that finishes the transcription pipeline, including immediate
 /// model unloading on early exits.
 struct FinishGuard(AppHandle, Arc<TranscriptionManager>);
@@ -140,20 +247,9 @@ pub trait ShortcutAction: Send + Sync {
 
 // Transcribe Action
 struct TranscribeAction {
-    mode: OverlayCaptureMode,
-}
-
-impl TranscribeAction {
-    fn is_post_process(&self) -> bool {
-        self.mode == OverlayCaptureMode::PostProcess
-    }
-
-    fn is_t3_code(&self) -> bool {
-        matches!(
-            self.mode,
-            OverlayCaptureMode::T3NewThread | OverlayCaptureMode::T3ContinueThread
-        )
-    }
+    /// `false` for plain dictation (`transcribe`), `true` for the Post-Process /
+    /// Assistant shortcut whose active mode can be rotated live in the overlay.
+    post_process_trigger: bool,
 }
 
 /// Field name for structured output JSON schema
@@ -700,47 +796,44 @@ impl ShortcutAction for TranscribeAction {
         // Register cancellation as soon as the recorder accepts the request.
         shortcut::register_cancel_shortcut(app);
 
+        let active_mode = if self.post_process_trigger {
+            overlay_mode_for_action(settings.post_process_action_mode)
+        } else {
+            OverlayCaptureMode::Transcribe
+        };
+        *ACTIVE_CAPTURE_MODE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = active_mode;
+        SESSION_HAS_ALL_MONITORS_CAPTURE.store(false, Ordering::SeqCst);
+
         // The microphone is already recording while the screenshot is grabbed.
         // Keep capture before the overlay so Handy never appears in its own
         // visual context. Capture failures leave the request text-only.
         let screenshot_started = Instant::now();
-        let include_screenshots = if self.is_t3_code() {
-            settings.t3_code_include_screenshots
+        let capture_scope = if is_t3_mode(active_mode) && settings.t3_code_include_screenshots {
+            Some(ScreenshotCaptureScope::AllMonitors)
+        } else if active_mode == OverlayCaptureMode::PostProcess
+            && settings.screenshot_context_enabled
+        {
+            Some(settings.screenshot_capture_scope)
         } else {
-            self.is_post_process() && settings.screenshot_context_enabled
+            None
         };
-        if include_screenshots {
-            let scope = if self.is_t3_code() {
-                ScreenshotCaptureScope::AllMonitors
-            } else {
-                settings.screenshot_capture_scope
-            };
+        if let Some(scope) = capture_scope {
             app.state::<ScreenshotContext>().begin_capture(
                 scope,
                 settings.screenshot_cursor_highlight,
                 settings.screenshot_focus_highlight,
             );
+            if scope == ScreenshotCaptureScope::AllMonitors {
+                SESSION_HAS_ALL_MONITORS_CAPTURE.store(true, Ordering::SeqCst);
+            }
         }
         let screenshot_elapsed = screenshot_started.elapsed();
 
-        let overlay_thread_title = if self.mode == OverlayCaptureMode::T3ContinueThread {
-            let title = settings.t3_code_last_thread_title.trim();
-            if !title.is_empty() {
-                Some(title.to_string())
-            } else {
-                let id = settings.t3_code_last_thread_id.trim();
-                (!id.is_empty()).then(|| id.chars().take(12).collect())
-            }
-        } else {
-            None
-        };
         set_overlay_mode(
             app,
-            OverlayModePayload {
-                mode: self.mode,
-                thread_title: overlay_thread_title,
-                include_screenshots,
-            },
+            build_overlay_mode_payload(&settings, active_mode, self.post_process_trigger),
         );
 
         // Sizing the overlay follows the same advertised capability. A model that
@@ -807,9 +900,15 @@ impl ShortcutAction for TranscribeAction {
         play_feedback_sound(app, SoundType::Stop);
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let mode = self.mode;
-        let post_process = self.is_post_process();
-        let is_t3_code = self.is_t3_code();
+        let mode = if self.post_process_trigger {
+            *ACTIVE_CAPTURE_MODE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        } else {
+            OverlayCaptureMode::Transcribe
+        };
+        let post_process = mode == OverlayCaptureMode::PostProcess;
+        let is_t3_code = is_t3_mode(mode);
         let cancel_generation = rm.cancel_generation();
         // Own the screenshot from here on: the context is empty again, and the
         // bytes are dropped with this task if the dictation doesn't get saved.
@@ -898,8 +997,16 @@ impl ShortcutAction for TranscribeAction {
 
                     // Encoding normally finished long before the user stopped
                     // talking; join it off the async runtime just in case.
+                    let current_settings = get_settings(&ah);
+                    let want_screenshot = if is_t3_code {
+                        current_settings.t3_code_include_screenshots
+                    } else if post_process {
+                        current_settings.screenshot_context_enabled
+                    } else {
+                        false
+                    };
                     let screenshot = match pending_screenshot {
-                        Some(pending) if post_process || is_t3_code => {
+                        Some(pending) if want_screenshot => {
                             tauri::async_runtime::spawn_blocking(move || pending.wait())
                                 .await
                                 .unwrap_or_else(|e| {
@@ -1288,25 +1395,13 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map.insert(
         "transcribe".to_string(),
         Arc::new(TranscribeAction {
-            mode: OverlayCaptureMode::Transcribe,
+            post_process_trigger: false,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "transcribe_with_post_process".to_string(),
         Arc::new(TranscribeAction {
-            mode: OverlayCaptureMode::PostProcess,
-        }) as Arc<dyn ShortcutAction>,
-    );
-    map.insert(
-        "t3_new_thread".to_string(),
-        Arc::new(TranscribeAction {
-            mode: OverlayCaptureMode::T3NewThread,
-        }) as Arc<dyn ShortcutAction>,
-    );
-    map.insert(
-        "t3_continue_thread".to_string(),
-        Arc::new(TranscribeAction {
-            mode: OverlayCaptureMode::T3ContinueThread,
+            post_process_trigger: true,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
@@ -1513,5 +1608,22 @@ mod tests {
         assert!(!should_use_streaming_overlay(OverlayStyle::Live, false));
         assert!(!should_use_streaming_overlay(OverlayStyle::Minimal, true));
         assert!(!should_use_streaming_overlay(OverlayStyle::None, true));
+    }
+
+    #[test]
+    fn post_process_action_mode_rotates_in_order() {
+        use crate::settings::PostProcessActionMode;
+        assert_eq!(
+            PostProcessActionMode::PostProcess.next(),
+            PostProcessActionMode::T3NewThread
+        );
+        assert_eq!(
+            PostProcessActionMode::T3NewThread.next(),
+            PostProcessActionMode::T3ContinueThread
+        );
+        assert_eq!(
+            PostProcessActionMode::T3ContinueThread.next(),
+            PostProcessActionMode::PostProcess
+        );
     }
 }

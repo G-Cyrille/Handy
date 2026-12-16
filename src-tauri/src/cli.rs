@@ -27,14 +27,6 @@ pub struct CliArgs {
     #[arg(long)]
     pub toggle_post_process: bool,
 
-    /// Toggle recording to start a new T3 Code thread with screen captures
-    #[arg(long)]
-    pub toggle_t3_new_thread: bool,
-
-    /// Toggle recording to continue the previous T3 Code thread with screen captures
-    #[arg(long)]
-    pub toggle_t3_continue_thread: bool,
-
     /// Cancel the current operation (sent to the running instance; does
     /// nothing if Handy isn't running yet)
     #[arg(long)]

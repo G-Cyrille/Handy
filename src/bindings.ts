@@ -1292,6 +1292,18 @@ async dismissNotice(source: NoticeSource, code: NoticeCode) : Promise<void> {
 async dismissOverlayNotice() : Promise<void> {
     await TAURI_INVOKE("dismiss_overlay_notice");
 },
+/**
+ * Rotate the active Post-Processing capture mode (`IA` → `T3 New` → `T3 Continue` → `IA`)
+ * while recording, persisting the choice for subsequent recordings too.
+ */
+async cycleActiveCaptureMode() : Promise<Result<OverlayCaptureMode, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cycle_active_capture_mode") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getT3CodeStatus() : Promise<T3CodeStatus> {
     return await TAURI_INVOKE("get_t3_code_status");
 },
@@ -1314,6 +1326,14 @@ async clearT3CodeLastThread() : Promise<Result<null, string>> {
 async openT3CodeApp(link: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_t3_code_app", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changePostProcessActionModeSetting(mode: PostProcessActionMode) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_post_process_action_mode_setting", { mode }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1505,6 +1525,10 @@ language_detection_window_secs?: number;
  * `overlay_position` (position `none` → style `None`).
  */
 overlay_style?: OverlayStyle; 
+/**
+ * Active action executed by the Post-Processing shortcut (`IA` / `T3 New` / `T3 Continue`).
+ */
+post_process_action_mode?: PostProcessActionMode; 
 /**
  * Target T3 Code project ID or directory path for new threads.
  * Empty defaults to `~/.t3/scratch` ("No project").
@@ -1765,6 +1789,11 @@ notices: Notice[];
  * `None` when a notice was cleared.
  */
 raised: Notice | null }
+/**
+ * Recording capture mode shown on the overlay so the user can tell normal
+ * dictation, AI post-processing, and T3 Code captures apart at a glance.
+ */
+export type OverlayCaptureMode = "transcribe" | "post_process" | "t3_new_thread" | "t3_continue_thread"
 export type OverlayPosition = "top" | "bottom"
 /**
  * Which recording overlay to display. `Minimal` and `Live` share one base
@@ -1777,6 +1806,12 @@ export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
 export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
 export type PendingTranscript = { session_id: string; segment_id: number; track: number; start_sample: number; committed: string; tentative: string }
 export type PermissionAccess = "allowed" | "denied" | "unknown"
+/**
+ * Which action the Post-Processing shortcut executes when recording finishes.
+ * Can be rotated live during recording by clicking the mode badge in the overlay,
+ * and is persisted for the next recording.
+ */
+export type PostProcessActionMode = "post_process" | "t3_new_thread" | "t3_continue_thread"
 /**
  * Request format a post-processing endpoint speaks. Built-in providers have a
  * fixed format; only the custom provider lets the user change it.

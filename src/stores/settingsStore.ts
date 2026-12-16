@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AppSettings as Settings,
   AudioDevice,
+  PostProcessActionMode,
   PostProcessApiFormat,
   ChineseScript,
   TranscribeAcceleratorSetting,
@@ -228,6 +229,8 @@ const settingUpdaters: {
     commands.changeLanguageDetectionSetting(value as LanguageDetectionMode),
   language_detection_window_secs: (value) =>
     commands.changeLanguageDetectionWindowSetting(value as number),
+  post_process_action_mode: (value) =>
+    commands.changePostProcessActionModeSetting(value as PostProcessActionMode),
   t3_code_project: (value) =>
     commands.changeT3CodeProjectSetting(value as string),
   t3_code_include_screenshots: (value) =>

@@ -300,21 +300,40 @@
   line-height: 1.4;
 }
 
-/* Mode badge inside the resting pill (AI / T3 · New / T3 · Continue) */
+/* Mode badge inside the resting pill & Live header (AI / T3 · New / T3 · Continue) */
 .smode-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 7px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
+  border: 1px solid transparent;
   background: var(--s-mode-chip-bg);
   color: var(--s-accent);
+  font-family: inherit;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: -0.01em;
   white-space: nowrap;
   flex: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 180ms ease,
+    transform 100ms ease;
+}
+.smode-chip.smode-interactive {
+  cursor: pointer;
+}
+.smode-chip.smode-interactive:hover {
+  background: var(--s-accent-soft);
+  border-color: var(--s-mode-border);
+}
+.smode-chip.smode-interactive:active {
+  transform: scale(0.95);
 }
 .smode-icon {
   width: 11px;
@@ -339,23 +358,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 14px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--s-accent);
+  padding: 6px 12px 5px;
   border-bottom: 1px solid var(--s-hair);
 }
 .smode-bar-l {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   min-width: 0;
 }
-.smode-bar-label {
-  white-space: nowrap;
-  flex: none;
-}
 .smode-bar-thread {
+  font-size: 11px;
   font-weight: 400;
   color: var(--s-muted);
   white-space: nowrap;

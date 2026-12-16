@@ -721,6 +721,19 @@ pub fn open_t3_code_app(link: Option<String>) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_post_process_action_mode_setting(
+    app: AppHandle,
+    mode: settings::PostProcessActionMode,
+) -> Result<(), String> {
+    let mut current = settings::get_settings(&app);
+    current.post_process_action_mode = mode;
+    settings::write_settings(&app, current);
+    let _ = app.emit("post-process-action-mode-changed", mode);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_t3_code_project_setting(app: AppHandle, project: String) -> Result<(), String> {
     let mut current = settings::get_settings(&app);
     current.t3_code_project = project.trim().to_string();

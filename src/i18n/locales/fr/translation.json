@@ -354,14 +354,6 @@
           "meeting": {
             "name": "Raccourci réunion",
             "description": "Démarrer ou arrêter une réunion. Ouvre l'onglet Réunions."
-          },
-          "t3_new_thread": {
-            "name": "Nouveau thread T3 Code",
-            "description": "Enregistre ta voix et les captures d'écran pour créer un nouveau thread dans T3 Code."
-          },
-          "t3_continue_thread": {
-            "name": "Continuer le thread T3 Code",
-            "description": "Enregistre ta voix et les captures d'écran pour continuer le thread T3 Code précédent."
           }
         },
         "errors": {
@@ -961,11 +953,7 @@
     },
     "t3Code": {
       "title": "T3 Code",
-      "shortcutsTitle": "Déclencheurs",
-      "cliHintTitle": "Commandes CLI (OpenLogi / scripts)",
-      "cliHintDescription": "Associe ces options à des boutons de souris ou scripts externes quand Handy est lancé.",
-      "copyCommand": "Copier",
-      "copied": "Copié",
+      "shortcutsTitle": "Déclencheur",
       "status": {
         "connected": "CLI T3 Code prêt",
         "unavailable": "CLI T3 Code introuvable",
@@ -1016,6 +1004,15 @@
         "title": "Modèle (optionnel)",
         "description": "Slug de modèle optionnel pour les nouveaux threads (laisse vide pour garder le défaut du projet).",
         "placeholder": "Défaut du projet"
+      },
+      "activeMode": {
+        "title": "Action active",
+        "description": "Clique sur le badge de mode dans l'overlay pendant la dictée pour faire tourner ces 3 modes à la volée. Ton choix est mémorisé pour la fois suivante.",
+        "options": {
+          "postProcess": "Post-process IA",
+          "t3NewThread": "T3 · Nouveau",
+          "t3ContinueThread": "T3 · Suite"
+        }
       }
     }
   },
@@ -1112,7 +1109,8 @@
       "postProcess": "IA",
       "t3NewThread": "T3 · Nouveau",
       "t3ContinueThread": "T3 · Suite"
-    }
+    },
+    "cycleMode": "Cliquer pour changer de mode (IA → T3 Nouveau → T3 Suite)"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} bloque peut-être 1 raccourci",

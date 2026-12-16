@@ -37,6 +37,7 @@ interface OverlayModePayload {
   mode: CaptureMode;
   thread_title: string | null;
   include_screenshots: boolean;
+  can_cycle: boolean;
 }
 
 interface OverlaySentPayload {
@@ -151,6 +152,7 @@ const RecordingOverlay: React.FC = () => {
     null,
   );
   const [includeScreenshots, setIncludeScreenshots] = useState(false);
+  const [canCycleMode, setCanCycleMode] = useState(false);
   const [sentInfo, setSentInfo] = useState<OverlaySentPayload | null>(null);
 
   // `Stream::play()` returning does not mean hardware callbacks are flowing.
@@ -206,6 +208,7 @@ const RecordingOverlay: React.FC = () => {
           setCaptureMode(event.payload.mode);
           setTargetThreadTitle(event.payload.thread_title);
           setIncludeScreenshots(event.payload.include_screenshots);
+          setCanCycleMode(event.payload.can_cycle);
         },
       );
 
@@ -406,6 +409,11 @@ const RecordingOverlay: React.FC = () => {
     pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 16;
   };
 
+  const handleCycleMode = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void commands.cycleActiveCaptureMode();
+  };
+
   const fmtTime = (s: number) =>
     `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
@@ -425,13 +433,31 @@ const RecordingOverlay: React.FC = () => {
           ? t("overlay.modes.t3ContinueThread")
           : t("overlay.modes.transcribe");
 
-  const modeChip = isSpecialMode ? (
-    <span className="smode-chip">
-      <ModeIcon mode={captureMode} />
-      <span className="smode-text">{modeLabel}</span>
-      {includeScreenshots && <ScreenBadgeIcon />}
-    </span>
-  ) : null;
+  const renderModeChip = (interactive: boolean) => {
+    if (!isSpecialMode) return null;
+    if (interactive && canCycleMode) {
+      return (
+        <button
+          type="button"
+          className="smode-chip smode-interactive"
+          onClick={handleCycleMode}
+          aria-label={t("overlay.cycleMode")}
+          title={t("overlay.cycleMode")}
+        >
+          <ModeIcon mode={captureMode} />
+          <span className="smode-text">{modeLabel}</span>
+          {includeScreenshots && <ScreenBadgeIcon />}
+        </button>
+      );
+    }
+    return (
+      <span className="smode-chip">
+        <ModeIcon mode={captureMode} />
+        <span className="smode-text">{modeLabel}</span>
+        {includeScreenshots && <ScreenBadgeIcon />}
+      </span>
+    );
+  };
 
   // ---- Shared building blocks (one visual language for every overlay form) ----
   const waveform = (
@@ -475,7 +501,7 @@ const RecordingOverlay: React.FC = () => {
     >
       <div className="sbase-l">
         <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
-        {showInlineModeChip && modeChip}
+        {showInlineModeChip && renderModeChip(true)}
       </div>
       {waveform}
       <div className="sbase-r">
@@ -527,18 +553,19 @@ const RecordingOverlay: React.FC = () => {
       ? () => commands.dismissOverlayNotice()
       : undefined;
 
-  const liveModeBar = isSpecialMode ? (
-    <div className="smode-bar">
-      <div className="smode-bar-l">
-        <ModeIcon mode={captureMode} />
-        <span className="smode-bar-label">{modeLabel}</span>
-        {captureMode === "t3_continue_thread" && targetThreadTitle && (
-          <span className="smode-bar-thread">{targetThreadTitle}</span>
-        )}
+  const renderLiveModeBar = (interactive: boolean) => {
+    if (!isSpecialMode) return null;
+    return (
+      <div className="smode-bar">
+        <div className="smode-bar-l">
+          {renderModeChip(interactive)}
+          {captureMode === "t3_continue_thread" && targetThreadTitle && (
+            <span className="smode-bar-thread">{targetThreadTitle}</span>
+          )}
+        </div>
       </div>
-      {includeScreenshots && <ScreenBadgeIcon />}
-    </div>
-  ) : null;
+    );
+  };
 
   // ---- Live overlay: a pill that sculpts open into a panel ----
   const liveNotice = state === "live_notice" ? shownNotice : null;
@@ -547,6 +574,7 @@ const RecordingOverlay: React.FC = () => {
     const hasText =
       streamText.committed.length > 0 || streamText.tentative.length > 0;
     const working = !liveNotice && !liveSent && phase === "working";
+    const isListeningLive = !liveNotice && !liveSent && !working;
     // A notice keeps the transcript; with none, the panel explains the notice.
     const noticeText =
       liveNotice && !hasText
@@ -593,7 +621,7 @@ const RecordingOverlay: React.FC = () => {
         >
           <div className="stext">
             <div className="stext-clip">
-              {open && liveModeBar}
+              {open && renderLiveModeBar(isListeningLive)}
               <div
                 className={`stext-cap ${overflowing ? "overflowing" : ""}`}
                 ref={capRef}
