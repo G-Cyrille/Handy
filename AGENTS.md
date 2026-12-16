@@ -272,9 +272,9 @@ See the [Troubleshooting](README.md#troubleshooting) section in README.md.
 - Before updating the fork, integrating a feature, publishing local work, or
   preparing an install, read [docs/fork-workflow.md](docs/fork-workflow.md).
   It defines the fetch, merge, validation, push and verification procedure.
-- A request to update Handy, refresh upstream, or synchronize the fork includes
-  committing the validated integration and pushing `main`, `personal/main`
-  and the integration branch to `origin`, unless Cyrille explicitly asks for
-  local-only work. A local commit alone does not complete that request.
-- Installing or relaunching the daily-driver app is a separate action requiring
-  an explicit request. Git synchronization alone leaves the installed app alone.
+- Every validated change ships end to end, with no confirmation request: a fix,
+  a feature or an upstream update is committed, integrated into
+  `personal/main`, pushed to `origin` with `main` and its branches, then
+  installed into the daily-driver app `/Applications/Handy Screenshot Test.app`.
+  Stop before the push and the install only when Cyrille asks for local-only
+  work. A local commit or a push alone leaves the work unfinished.

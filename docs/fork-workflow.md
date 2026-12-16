@@ -32,10 +32,12 @@ source canonique du fork.
 
 ## Autorisation et périmètre
 
-Une demande de mise à jour de Handy, d'intégration upstream ou de synchronisation
-du fork autorise les commits et push nécessaires à ce workflow. Une demande
-explicitement locale s'arrête avant le push. Une simple question sur Git ne
-déclenche aucun changement.
+Tout changement validé du fork va jusqu'au bout sans demande de confirmation,
+qu'il s'agisse d'un correctif, d'une fonctionnalité ou d'une mise à jour
+upstream : commit, intégration dans `personal/main`, push vers `origin`, puis
+installation de l'app quotidienne. Une demande explicitement locale s'arrête
+avant le push et l'installation. Une simple question sur Git ne déclenche aucun
+changement.
 
 Les force-push et les contributions au projet original, PR, issues et
 discussions, demandent toujours une autorisation distincte. Utiliser des merges
@@ -162,9 +164,10 @@ Les deux compteurs doivent donner `0 0`, le test d'ascendance doit réussir et l
 SHA distants doivent correspondre aux branches locales. Rapporter le commit
 upstream intégré, les commits publiés, les checks et les divergences restantes.
 
-## Installation macOS, seulement sur demande
+## 5. Installer l'app quotidienne
 
-Une synchronisation Git ne remplace pas l'app installée. Pour mettre à jour
+Chaque changement validé se termine par cette installation : un push seul ne
+remplace pas l'app installée. Pour mettre à jour
 `/Applications/Handy Screenshot Test.app`, partir du `personal/main` validé et
 utiliser la configuration ignorée `src-tauri/tauri.screenshot-test.conf.json`.
 Elle est propre à chaque worktree : copier la configuration existante si elle
