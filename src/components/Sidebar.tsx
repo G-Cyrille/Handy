@@ -6,6 +6,7 @@ import {
   History,
   Info,
   Sparkles,
+  Terminal,
   Cpu,
   Users,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import {
   AboutSettings,
   PostProcessingSettings,
   ModelsSettings,
+  T3CodeSettings,
 } from "./settings";
 import { MeetingsPage } from "./meetings";
 
@@ -68,6 +70,11 @@ export const SECTIONS_CONFIG = {
     labelKey: "sidebar.postProcessing",
     icon: Sparkles,
     component: PostProcessingSettings,
+  },
+  t3code: {
+    labelKey: "sidebar.t3Code",
+    icon: Terminal,
+    component: T3CodeSettings,
   },
   debug: {
     labelKey: "sidebar.debug",

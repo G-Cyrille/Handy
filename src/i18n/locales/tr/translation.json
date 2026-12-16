@@ -20,7 +20,8 @@
     "history": "Geçmiş",
     "debug": "Hata Ayıklama",
     "about": "Hakkında",
-    "meetings": "Meetings"
+    "meetings": "Meetings",
+    "t3Code": "T3 Code"
   },
   "onboarding": {
     "customModelDescription": "Resmi olarak desteklenmiyor",
@@ -353,6 +354,14 @@
           "meeting": {
             "name": "Meeting Shortcut",
             "description": "Start or stop a meeting. Opens the Meetings tab."
+          },
+          "t3_new_thread": {
+            "name": "New T3 Code Thread",
+            "description": "Record speech and screen captures to start a new thread in T3 Code."
+          },
+          "t3_continue_thread": {
+            "name": "Continue T3 Code Thread",
+            "description": "Record speech and screen captures to reply to your previous Handy thread in T3 Code."
           }
         },
         "errors": {
@@ -949,6 +958,65 @@
           "details": "Handy'nin yerel konuşmadan metne dönüştürme özelliği transcribe.cpp ve ggml üzerine kuruludur. Georgi Gerganov'a ve katkıda bulunanlara harika çalışmaları için teşekkür ederiz."
         }
       }
+    },
+    "t3Code": {
+      "title": "T3 Code",
+      "shortcutsTitle": "Triggers",
+      "cliHintTitle": "CLI Triggers (OpenLogi / Scripts)",
+      "cliHintDescription": "Bind these flags to mouse buttons or external scripts while Handy is running.",
+      "copyCommand": "Copy",
+      "copied": "Copied",
+      "status": {
+        "connected": "T3 Code CLI ready",
+        "unavailable": "T3 Code CLI not found",
+        "checking": "Checking T3 Code...",
+        "refresh": "Refresh"
+      },
+      "targetTitle": "Destination",
+      "project": {
+        "title": "Default Project",
+        "description": "T3 Code project where new voice threads are created. Leave blank to use No project (Scratch).",
+        "useScratch": "No project (Scratch)",
+        "browse": "Browse...",
+        "placeholder": "~/.t3/scratch (No project)"
+      },
+      "screenshots": {
+        "title": "Attach Screen Captures",
+        "description": "Capture all active displays when recording starts and include their image paths in the T3 Code message."
+      },
+      "openAfterSend": {
+        "title": "Open T3 Code After Sending",
+        "description": "Bring T3 Code to the foreground once the message is sent. Off by default to stay in the background."
+      },
+      "lastThread": {
+        "title": "Active Thread to Continue",
+        "description": "Target used by Continue T3 Code Thread. Updated automatically whenever Handy creates or continues a thread.",
+        "empty": "None yet — Continue will start a new thread.",
+        "open": "Open T3",
+        "clear": "Reset"
+      },
+      "recentThreads": {
+        "title": "Recent Threads in Project",
+        "description": "Click a thread to make it the target for Continue T3 Code Thread.",
+        "empty": "No threads in this project yet.",
+        "activeBadge": "Active"
+      },
+      "advancedTitle": "Advanced Overrides",
+      "cliPath": {
+        "title": "T3 CLI Path",
+        "description": "Optional custom path to the t3 executable. Leave blank to auto-detect ~/.t3/bin/t3.",
+        "placeholder": "Auto-detect (~/.t3/bin/t3)"
+      },
+      "provider": {
+        "title": "Provider Override",
+        "description": "Optional T3 Code provider instance ID for new threads (blank uses T3 Code's project default).",
+        "placeholder": "Project default"
+      },
+      "model": {
+        "title": "Model Override",
+        "description": "Optional model slug for new threads (blank uses T3 Code's project default).",
+        "placeholder": "Project default"
+      }
     }
   },
   "footer": {
@@ -1008,7 +1076,9 @@
     "filePostProcessFailedTitle": "Son işlem olmadan yazıya döküldü",
     "filePostProcessFailed": "Son işlem tamamlanmadı, bu yüzden metin olduğu gibi kaydedildi.",
     "fileTranscriptionFailedTitle": "Dosya transkripsiyonu başarısız oldu",
-    "transcriptionFailedTitle": "Transkripsiyon başarısız oldu"
+    "transcriptionFailedTitle": "Transkripsiyon başarısız oldu",
+    "t3CodeSendFailedTitle": "T3 Code Send Failed",
+    "t3CodeSendFailed": "Handy couldn't send this capture to T3 Code. The transcript is saved in History."
   },
   "notices": {
     "errorOne": "{{n}} hata",
@@ -1033,7 +1103,16 @@
   "overlay": {
     "transcribing": "Transkribe ediliyor...",
     "processing": "İşleniyor...",
-    "loadingModel": "Model yükleniyor..."
+    "loadingModel": "Model yükleniyor...",
+    "sendingToT3": "Sending to T3...",
+    "sentNewT3": "New T3 thread",
+    "sentContinueT3": "Sent to thread",
+    "modes": {
+      "transcribe": "Dictate",
+      "postProcess": "AI",
+      "t3NewThread": "T3 · New",
+      "t3ContinueThread": "T3 · Continue"
+    }
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} 1 kısayolu engelliyor olabilir",

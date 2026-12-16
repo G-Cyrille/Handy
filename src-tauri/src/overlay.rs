@@ -2,9 +2,39 @@ use crate::input;
 use crate::notices::Notice;
 use crate::settings;
 use crate::settings::{OverlayPosition, OverlayStyle};
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+
+/// Recording capture mode shown on the overlay so the user can tell normal
+/// dictation, AI post-processing, and T3 Code captures apart at a glance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayCaptureMode {
+    #[default]
+    Transcribe,
+    PostProcess,
+    T3NewThread,
+    T3ContinueThread,
+}
+
+/// Metadata emitted to the recording overlay right before a session starts.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct OverlayModePayload {
+    pub mode: OverlayCaptureMode,
+    pub thread_title: Option<String>,
+    pub include_screenshots: bool,
+}
+
+/// Confirmation metadata shown briefly after sending a capture to T3 Code.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct OverlaySentPayload {
+    pub created_new: bool,
+    pub thread_title: Option<String>,
+    pub screenshot_count: usize,
+}
 
 #[cfg(not(target_os = "macos"))]
 use log::debug;
@@ -44,25 +74,29 @@ tauri_panel! {
 // On Windows these sizes are additionally multiplied by the accessibility text
 // scale (see windows_text_scale_factor), which WebView2 applies as a zoom.
 //
-// Compact overlay (Minimal / transcribing / processing): the 40h pill animates
-// width from 172 (--ov-rest-w) to 216 (--ov-work-w) and expands from center, so
-// the window must fit the widest state plus a little slack. The longest notice
-// titles need nearly all of it.
-const OVERLAY_WIDTH: f64 = 266.0;
-const OVERLAY_HEIGHT: f64 = 50.0;
+// Compact overlay (Minimal / transcribing / processing / T3 modes): the 40h pill
+// animates width up to ~288px for mode badges, working labels and confirmations,
+// so the window provides enough room without clipping.
+const OVERLAY_WIDTH: f64 = 308.0;
+const OVERLAY_HEIGHT: f64 = 52.0;
 
-// Actual is 394x118, just a little extra
-const OVERLAY_STREAM_WIDTH: f64 = 400.0;
-const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
+// Live panel with optional mode header strip + scrolling live transcript
+const OVERLAY_STREAM_WIDTH: f64 = 408.0;
+const OVERLAY_STREAM_HEIGHT: f64 = 148.0;
 
 const NOTICE_STATE: &str = "notice";
 const LIVE_NOTICE_STATE: &str = "live_notice";
+const SENT_T3_STATE: &str = "sent_t3";
+const LIVE_SENT_T3_STATE: &str = "live_sent_t3";
 
 /// How long a notice holds before the overlay fades it.
 const NOTICE_HOLD: Duration = Duration::from_secs(4);
 
+/// How long a brief T3 Code sent confirmation holds before fading out.
+const SENT_HOLD: Duration = Duration::from_millis(2000);
+
 fn is_live_state(state: &str) -> bool {
-    state == "streaming" || state == LIVE_NOTICE_STATE
+    state == "streaming" || state == LIVE_NOTICE_STATE || state == LIVE_SENT_T3_STATE
 }
 
 /// The notice form that matches the session it replaces, so the window never
@@ -650,6 +684,19 @@ pub fn emit_recording_ready(app_handle: &AppHandle) {
     });
 }
 
+/// Inform the recording overlay which capture mode is starting. Queued on the
+/// main thread so it always lands before the subsequent `show-overlay` event.
+pub fn set_overlay_mode(app_handle: &AppHandle, payload: OverlayModePayload) {
+    let settings = settings::get_settings(app_handle);
+    if settings.overlay_style == OverlayStyle::None {
+        return;
+    }
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let _ = handle.emit_to("recording_overlay", "overlay-mode", payload);
+    });
+}
+
 /// Shows the recording overlay window with fade-in animation
 pub fn show_recording_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "recording");
@@ -668,6 +715,41 @@ pub fn show_transcribing_overlay(app_handle: &AppHandle) {
 /// Shows the processing overlay window
 pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
+}
+
+/// Shows the sending-to-T3-Code overlay state
+pub fn show_sending_t3_overlay(app_handle: &AppHandle) {
+    show_overlay_state(app_handle, "sending_t3");
+}
+
+/// Shows a brief confirmation pill/state after sending a capture to T3 Code,
+/// then fades it out automatically unless a newer session takes over.
+pub fn show_t3_sent_overlay(app_handle: &AppHandle, payload: OverlaySentPayload) {
+    if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
+        hide_recording_overlay(app_handle);
+        return;
+    }
+    OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
+
+    let state = if OVERLAY_SESSION_LIVE.load(Ordering::SeqCst) {
+        LIVE_SENT_T3_STATE
+    } else {
+        SENT_T3_STATE
+    };
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let _ = handle.emit_to("recording_overlay", "overlay-t3-sent", payload);
+        show_overlay_state_on_main(&handle, state);
+
+        let generation = OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst);
+        OVERLAY_NOTICE_GENERATION.store(generation, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            std::thread::sleep(SENT_HOLD);
+            if OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst) == generation {
+                hide_recording_overlay(&handle);
+            }
+        });
+    });
 }
 
 /// Shows `notice` in place of the session's overlay and fades it after

@@ -9,12 +9,17 @@ use crate::managers::transcription::policy::{live_decode, LiveDecode, ModelTrait
 use crate::managers::transcription::StreamWorkKind;
 use crate::managers::transcription::{Transcription, TranscriptionManager};
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
+use crate::overlay::{OverlayCaptureMode, OverlayModePayload, OverlaySentPayload};
 use crate::screenshot::{CapturedScreenshot, ScreenshotContext};
-use crate::settings::{get_settings, AppSettings, OverlayStyle, APPLE_INTELLIGENCE_PROVIDER_ID};
+use crate::settings::{
+    get_settings, AppSettings, OverlayStyle, ScreenshotCaptureScope, APPLE_INTELLIGENCE_PROVIDER_ID,
+};
 use crate::shortcut;
+use crate::t3_code;
 use crate::tray::{set_tray_state, TrayIconState};
 use crate::utils::{
-    self, show_processing_overlay, show_recording_overlay, show_transcribing_overlay,
+    self, set_overlay_mode, show_processing_overlay, show_recording_overlay,
+    show_sending_t3_overlay, show_t3_sent_overlay, show_transcribing_overlay,
 };
 use crate::TranscriptionCoordinator;
 use log::{debug, error, warn};
@@ -135,7 +140,20 @@ pub trait ShortcutAction: Send + Sync {
 
 // Transcribe Action
 struct TranscribeAction {
-    post_process: bool,
+    mode: OverlayCaptureMode,
+}
+
+impl TranscribeAction {
+    fn is_post_process(&self) -> bool {
+        self.mode == OverlayCaptureMode::PostProcess
+    }
+
+    fn is_t3_code(&self) -> bool {
+        matches!(
+            self.mode,
+            OverlayCaptureMode::T3NewThread | OverlayCaptureMode::T3ContinueThread
+        )
+    }
 }
 
 /// Field name for structured output JSON schema
@@ -686,14 +704,44 @@ impl ShortcutAction for TranscribeAction {
         // Keep capture before the overlay so Handy never appears in its own
         // visual context. Capture failures leave the request text-only.
         let screenshot_started = Instant::now();
-        if self.post_process && settings.screenshot_context_enabled {
+        let include_screenshots = if self.is_t3_code() {
+            settings.t3_code_include_screenshots
+        } else {
+            self.is_post_process() && settings.screenshot_context_enabled
+        };
+        if include_screenshots {
+            let scope = if self.is_t3_code() {
+                ScreenshotCaptureScope::AllMonitors
+            } else {
+                settings.screenshot_capture_scope
+            };
             app.state::<ScreenshotContext>().begin_capture(
-                settings.screenshot_capture_scope,
+                scope,
                 settings.screenshot_cursor_highlight,
                 settings.screenshot_focus_highlight,
             );
         }
         let screenshot_elapsed = screenshot_started.elapsed();
+
+        let overlay_thread_title = if self.mode == OverlayCaptureMode::T3ContinueThread {
+            let title = settings.t3_code_last_thread_title.trim();
+            if !title.is_empty() {
+                Some(title.to_string())
+            } else {
+                let id = settings.t3_code_last_thread_id.trim();
+                (!id.is_empty()).then(|| id.chars().take(12).collect())
+            }
+        } else {
+            None
+        };
+        set_overlay_mode(
+            app,
+            OverlayModePayload {
+                mode: self.mode,
+                thread_title: overlay_thread_title,
+                include_screenshots,
+            },
+        );
 
         // Sizing the overlay follows the same advertised capability. A model that
         // doesn't stream (or whose capability is not known yet) gets the compact
@@ -759,7 +807,9 @@ impl ShortcutAction for TranscribeAction {
         play_feedback_sound(app, SoundType::Stop);
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let post_process = self.post_process;
+        let mode = self.mode;
+        let post_process = self.is_post_process();
+        let is_t3_code = self.is_t3_code();
         let cancel_generation = rm.cancel_generation();
         // Own the screenshot from here on: the context is empty again, and the
         // bytes are dropped with this task if the dictation doesn't get saved.
@@ -849,7 +899,7 @@ impl ShortcutAction for TranscribeAction {
                     // Encoding normally finished long before the user stopped
                     // talking; join it off the async runtime just in case.
                     let screenshot = match pending_screenshot {
-                        Some(pending) if post_process => {
+                        Some(pending) if post_process || is_t3_code => {
                             tauri::async_runtime::spawn_blocking(move || pending.wait())
                                 .await
                                 .unwrap_or_else(|e| {
@@ -870,6 +920,101 @@ impl ShortcutAction for TranscribeAction {
                                 transcription_time.elapsed(),
                                 utils::redact_text(&transcription)
                             );
+
+                            if is_t3_code {
+                                // Save history (including raw transcript + screenshots) before sending.
+                                if wav_saved {
+                                    if let Err(err) = hm.save_entry(
+                                        file_name,
+                                        Transcription {
+                                            text: transcription.clone(),
+                                            language,
+                                        },
+                                        false,
+                                        None,
+                                        None,
+                                        screenshot.as_ref(),
+                                    ) {
+                                        error!("Failed to save history entry: {}", err);
+                                    }
+                                }
+
+                                if is_blank_transcription(&transcription) {
+                                    finish_without_text(&ah, input_silent, sample_count, stop_time);
+                                } else {
+                                    if use_streaming_overlay {
+                                        tm.emit_stream_working(StreamWorkKind::SendingToT3);
+                                    } else {
+                                        show_sending_t3_overlay(&ah);
+                                    }
+
+                                    let session = RECORDING_SESSION.load(Ordering::SeqCst);
+                                    let continue_previous =
+                                        mode == OverlayCaptureMode::T3ContinueThread;
+                                    let Some(send_result) = complete_unless_cancelled(
+                                        t3_code::send_to_t3_code(
+                                            &ah,
+                                            &transcription,
+                                            screenshot.as_ref(),
+                                            continue_previous,
+                                        ),
+                                        || rm.was_cancelled_since(cancel_generation),
+                                    )
+                                    .await
+                                    else {
+                                        debug!("T3 Code capture cancelled while sending");
+                                        utils::hide_recording_overlay(&ah);
+                                        set_tray_state(&ah, TrayIconState::Idle);
+                                        return;
+                                    };
+
+                                    let owns_ui =
+                                        RECORDING_SESSION.load(Ordering::SeqCst) == session;
+                                    match send_result {
+                                        Ok(sent) => {
+                                            if owns_ui {
+                                                notices::clear(&ah, NoticeSource::Dictation);
+                                                show_t3_sent_overlay(
+                                                    &ah,
+                                                    OverlaySentPayload {
+                                                        created_new: sent.created_new,
+                                                        thread_title: Some(sent.title),
+                                                        screenshot_count: sent.screenshot_count,
+                                                    },
+                                                );
+                                                set_tray_state(&ah, TrayIconState::Idle);
+                                            }
+                                            emit_transcription_complete(
+                                                &ah,
+                                                TranscriptionOutcome::Typed,
+                                                sample_count,
+                                                stop_time,
+                                            );
+                                        }
+                                        Err(err) => {
+                                            error!("Failed to send capture to T3 Code: {}", err);
+                                            let notice = Notice::new(
+                                                NoticeCode::T3CodeSendFailed,
+                                                NoticeSource::Dictation,
+                                            )
+                                            .with_detail(err);
+                                            if owns_ui {
+                                                notices::raise(&ah, notice);
+                                                set_tray_state(&ah, TrayIconState::Idle);
+                                            } else {
+                                                notices::raise_without_overlay(&ah, notice);
+                                            }
+                                            emit_transcription_complete(
+                                                &ah,
+                                                TranscriptionOutcome::Failed,
+                                                sample_count,
+                                                stop_time,
+                                            );
+                                        }
+                                    }
+                                }
+                                return;
+                            }
 
                             if post_process {
                                 if use_streaming_overlay {
@@ -1143,12 +1288,26 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map.insert(
         "transcribe".to_string(),
         Arc::new(TranscribeAction {
-            post_process: false,
+            mode: OverlayCaptureMode::Transcribe,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "transcribe_with_post_process".to_string(),
-        Arc::new(TranscribeAction { post_process: true }) as Arc<dyn ShortcutAction>,
+        Arc::new(TranscribeAction {
+            mode: OverlayCaptureMode::PostProcess,
+        }) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "t3_new_thread".to_string(),
+        Arc::new(TranscribeAction {
+            mode: OverlayCaptureMode::T3NewThread,
+        }) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "t3_continue_thread".to_string(),
+        Arc::new(TranscribeAction {
+            mode: OverlayCaptureMode::T3ContinueThread,
+        }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "cancel".to_string(),

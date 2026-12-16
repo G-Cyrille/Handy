@@ -577,7 +577,10 @@ pub struct TranscriptionCoordinator {
 }
 
 pub fn is_transcribe_binding(id: &str) -> bool {
-    id == "transcribe" || id == "transcribe_with_post_process"
+    matches!(
+        id,
+        "transcribe" | "transcribe_with_post_process" | "t3_new_thread" | "t3_continue_thread"
+    )
 }
 
 impl TranscriptionCoordinator {

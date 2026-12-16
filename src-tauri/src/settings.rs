@@ -594,6 +594,34 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
+    /// Target T3 Code project ID or directory path for new threads.
+    /// Empty defaults to `~/.t3/scratch` ("No project").
+    #[serde(default)]
+    pub t3_code_project: String,
+    /// Capture all active screens when sending voice captures to T3 Code.
+    #[serde(default = "default_t3_code_include_screenshots")]
+    pub t3_code_include_screenshots: bool,
+    /// Bring T3 Code to the foreground after sending a capture.
+    #[serde(default)]
+    pub t3_code_open_after_send: bool,
+    /// Optional custom path to the `t3` CLI executable. Empty auto-detects.
+    #[serde(default)]
+    pub t3_code_cli_path: String,
+    /// Optional T3 Code provider override for new threads.
+    #[serde(default)]
+    pub t3_code_provider: String,
+    /// Optional T3 Code model override for new threads.
+    #[serde(default)]
+    pub t3_code_model: String,
+    /// Last T3 Code thread created or continued from Handy.
+    #[serde(default)]
+    pub t3_code_last_thread_id: String,
+    /// Last known title of `t3_code_last_thread_id`.
+    #[serde(default)]
+    pub t3_code_last_thread_title: String,
+    /// Last known link of `t3_code_last_thread_id`.
+    #[serde(default)]
+    pub t3_code_last_thread_link: String,
 }
 
 fn default_model() -> String {
@@ -655,6 +683,10 @@ fn default_overlay_style() -> OverlayStyle {
     return OverlayStyle::None;
     #[cfg(not(target_os = "linux"))]
     return OverlayStyle::Live;
+}
+
+fn default_t3_code_include_screenshots() -> bool {
+    true
 }
 
 fn default_vad_enabled() -> bool {
@@ -1040,6 +1072,27 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: "ctrl+alt+shift+super+m".into(),
         },
     );
+    bindings.insert(
+        "t3_new_thread".into(),
+        ShortcutBinding {
+            id: "t3_new_thread".into(),
+            name: "New T3 Code Thread".into(),
+            description: "Record speech and screen captures into a new T3 Code thread.".into(),
+            default_binding: "ctrl+alt+shift+super+t".into(),
+            current_binding: "ctrl+alt+shift+super+t".into(),
+        },
+    );
+    bindings.insert(
+        "t3_continue_thread".into(),
+        ShortcutBinding {
+            id: "t3_continue_thread".into(),
+            name: "Continue T3 Code Thread".into(),
+            description: "Record speech and screen captures into the previous T3 Code thread."
+                .into(),
+            default_binding: "ctrl+alt+shift+super+y".into(),
+            current_binding: "ctrl+alt+shift+super+y".into(),
+        },
+    );
 
     AppSettings {
         settings_schema_version: default_settings_schema_version(),
@@ -1113,6 +1166,15 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
+        t3_code_project: String::new(),
+        t3_code_include_screenshots: default_t3_code_include_screenshots(),
+        t3_code_open_after_send: false,
+        t3_code_cli_path: String::new(),
+        t3_code_provider: String::new(),
+        t3_code_model: String::new(),
+        t3_code_last_thread_id: String::new(),
+        t3_code_last_thread_title: String::new(),
+        t3_code_last_thread_link: String::new(),
     }
 }
 
