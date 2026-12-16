@@ -9,6 +9,7 @@ import type {
   StreamPhaseEvent,
   StreamTextEvent,
   StreamWorkKind,
+  T3CodeProjectInfo,
 } from "@/bindings";
 import { NoticeBadgeIcon } from "@/components/icons/NoticeBadgeIcon";
 import i18n, { syncLanguageFromSettings } from "@/i18n";
@@ -36,6 +37,7 @@ type CaptureMode =
 interface OverlayModePayload {
   mode: CaptureMode;
   thread_title: string | null;
+  project_label: string | null;
   include_screenshots: boolean;
   can_cycle: boolean;
 }
@@ -57,9 +59,6 @@ const isSentState = (state: OverlayState) =>
 const WAVE_BARS = 9;
 
 // Only call out a model load in the Live preview once it has run this long.
-// Warm loads finish in well under this (~0.2s on Apple Silicon, ~1.5s on a
-// Windows CPU backend), so the common case never flashes a loading notice while
-// the user is speaking; cold loads can take 40s+.
 const SLOW_MODEL_LOAD_MS = 2000;
 
 // Matches the delay in `hide_recording_overlay`, so a notice can fade out.
@@ -129,6 +128,48 @@ const ScreenBadgeIcon: React.FC = () => (
   </svg>
 );
 
+const FolderMiniIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" className="sproj-icon" aria-hidden="true">
+    <path
+      d="M2.2 4.4 C2.2 3.6 2.8 3 3.6 3 H6.3 L7.6 4.5 H12.4 C13.2 4.5 13.8 5.1 13.8 5.9 V11.4 C13.8 12.2 13.2 12.8 12.4 12.8 H3.6 C2.8 12.8 2.2 12.2 2.2 11.4 Z"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const ChevronIcon: React.FC<{ open: boolean }> = ({ open }) => (
+  <svg
+    viewBox="0 0 16 16"
+    className={`sproj-chev ${open ? "open" : ""}`}
+    aria-hidden="true"
+  >
+    <path
+      d="M4.5 6.2 L8 9.8 L11.5 6.2"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const CheckMiniIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" className="sproj-check" aria-hidden="true">
+    <path
+      d="M3.8 8.3 L6.6 11.1 L12.4 5.1"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 const SentCheckIcon: React.FC = () => (
   <svg viewBox="0 0 16 16" className="ssent-glyph" aria-hidden="true">
     <circle cx="8" cy="8" r="6.5" fill="currentColor" opacity="0.16" />
@@ -151,24 +192,18 @@ const RecordingOverlay: React.FC = () => {
   const [targetThreadTitle, setTargetThreadTitle] = useState<string | null>(
     null,
   );
+  const [projectLabel, setProjectLabel] = useState<string | null>(null);
+  const [selectedProjectValue, setSelectedProjectValue] = useState<string>("");
+  const [projects, setProjects] = useState<T3CodeProjectInfo[]>([]);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [includeScreenshots, setIncludeScreenshots] = useState(false);
   const [canCycleMode, setCanCycleMode] = useState(false);
   const [sentInfo, setSentInfo] = useState<OverlaySentPayload | null>(null);
 
-  // `Stream::play()` returning does not mean hardware callbacks are flowing.
-  // Stay visually in an arming state until the backend processes the first
-  // actual microphone sample chunk.
   const [captureReady, setCaptureReady] = useState(false);
-  // Recording starts while the model loads in the background. Say so, otherwise
-  // a cold start looks like an empty Live preview that ignores speech, then a
-  // hung "Transcribing..." spinner. Once recording stops, any in-flight load is
-  // the wait, so the working label reflects it immediately; the Live notice
-  // waits for the load to be slow so fast loads don't flash it mid-speech.
   const [modelLoading, setModelLoading] = useState(false);
   const [modelLoadSlow, setModelLoadSlow] = useState(false);
   const modelLoadTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  // Latched per Live session: once the loading notice has opened the panel, keep
-  // it open after the load so it doesn't collapse and reopen when text arrives.
   const [loadNoticeShown, setLoadNoticeShown] = useState(false);
   const [levels, setLevels] = useState<number[]>(Array(WAVE_BARS).fill(0));
   const [streamText, setStreamText] = useState<StreamTextEvent>({
@@ -178,14 +213,8 @@ const RecordingOverlay: React.FC = () => {
   const [phase, setPhase] = useState<StreamPhase>("listening");
   const [workKind, setWorkKind] = useState<StreamWorkKind>("transcribing");
   const [elapsed, setElapsed] = useState(0);
-  // Bumped on each new streaming session so the Live card remounts fresh (replays
-  // the pop-in, and never animates in from the previous panel's open size).
   const [session, setSession] = useState(0);
-  // Overlay placement (top vs bottom of the screen). The Live panel grows downward
-  // from a top overlay (oldest line under the pill) and upward from a bottom one.
   const [position, setPosition] = useState<"top" | "bottom">("bottom");
-  // True once live text overflows the cap. A top overlay fades its top edge only
-  // while overflowing, so the resting first line stays crisp flush under the pill.
   const [overflowing, setOverflowing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bannerWidth, setBannerWidth] = useState<number>();
@@ -193,12 +222,14 @@ const RecordingOverlay: React.FC = () => {
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
   const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
-  // Live-text scroll-back: the text region "sticks" to the newest line while the
-  // user is at the bottom; if they scroll up to read history, auto-follow pauses
-  // until they scroll back down.
   const capRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const direction = getLanguageDirection(i18n.language);
+
+  const closeProjectPicker = () => {
+    setProjectPickerOpen(false);
+    void commands.setOverlayProjectPickerOpen(false);
+  };
 
   useEffect(() => {
     const setupEventListeners = async () => {
@@ -207,6 +238,7 @@ const RecordingOverlay: React.FC = () => {
         (event) => {
           setCaptureMode(event.payload.mode);
           setTargetThreadTitle(event.payload.thread_title);
+          setProjectLabel(event.payload.project_label);
           setIncludeScreenshots(event.payload.include_screenshots);
           setCanCycleMode(event.payload.can_cycle);
         },
@@ -216,12 +248,14 @@ const RecordingOverlay: React.FC = () => {
         "overlay-t3-sent",
         (event) => {
           clearTimeout(fadeTimerRef.current);
+          setProjectPickerOpen(false);
           setSentInfo(event.payload);
         },
       );
 
       const unlistenNotice = await listen<Notice>("overlay-notice", (event) => {
         clearTimeout(fadeTimerRef.current);
+        setProjectPickerOpen(false);
         setNotice(event.payload);
       });
 
@@ -230,9 +264,7 @@ const RecordingOverlay: React.FC = () => {
         clearTimeout(fadeTimerRef.current);
         if (!isNoticeState(overlayState)) setNotice(null);
         if (!isSentState(overlayState)) setSentInfo(null);
-        // Reset synchronously before settings I/O. A fast microphone can emit
-        // recording-ready while the awaits below are in flight; resetting after
-        // them would overwrite that event and leave the overlay stuck arming.
+        setProjectPickerOpen(false);
         if (overlayState === "recording" || overlayState === "streaming") {
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
@@ -241,14 +273,13 @@ const RecordingOverlay: React.FC = () => {
         }
 
         await syncLanguageFromSettings();
-        // The Live panel flows downward from a top overlay and upward from a
-        // bottom one; read the placement so the layout can flip to match.
         try {
           const settings = await commands.getAppSettings();
           if (settings.status === "ok") {
             setPosition(
               settings.data.overlay_position === "top" ? "top" : "bottom",
             );
+            setSelectedProjectValue(settings.data.t3_code_project ?? "");
           }
         } catch {
           // Keep the previous/default placement if settings can't be read.
@@ -259,7 +290,7 @@ const RecordingOverlay: React.FC = () => {
           setWorkKind("transcribing");
           setElapsed(0);
           setLoadNoticeShown(false);
-          setSession((s) => s + 1); // remount the card fresh for this session
+          setSession((s) => s + 1);
         }
         setIsVisible(true);
       });
@@ -267,8 +298,7 @@ const RecordingOverlay: React.FC = () => {
       const unlistenHide = await listen("hide-overlay", () => {
         setIsVisible(false);
         setCaptureReady(false);
-        // A notice or confirmation keeps rendering while it fades. Dropping the
-        // transcript here stops a later notice from showing an old session's text.
+        setProjectPickerOpen(false);
         clearTimeout(fadeTimerRef.current);
         fadeTimerRef.current = setTimeout(() => {
           setNotice(null);
@@ -284,8 +314,6 @@ const RecordingOverlay: React.FC = () => {
 
       const unlistenLevel = await listen<number[]>("mic-level", (event) => {
         const newLevels = event.payload as number[];
-        // Exponential smoothing across the 16 buckets, then take the first N
-        // bars for the shared waveform.
         const smoothed = smoothedLevelsRef.current.map((prev, i) => {
           const target = newLevels[i] || 0;
           return prev * 0.7 + target * 0.3;
@@ -301,13 +329,13 @@ const RecordingOverlay: React.FC = () => {
       const unlistenPhase = await events.streamPhaseEvent.listen((event) => {
         const payload: StreamPhaseEvent = event.payload;
         setPhase(payload.phase);
+        if (payload.phase === "working") {
+          setProjectPickerOpen(false);
+          void commands.setOverlayProjectPickerOpen(false);
+        }
         if (payload.kind) setWorkKind(payload.kind);
       });
 
-      // The backend ends every `loading_started` with exactly one of completed
-      // or failed, so only those end a load. Other events (e.g. `unloaded` from
-      // the idle watcher) aren't ordered against an in-flight load and must not
-      // clear it.
       const unlistenModel = await listen<ModelStateEvent>(
         "model-state-changed",
         (event) => {
@@ -350,30 +378,23 @@ const RecordingOverlay: React.FC = () => {
     setupEventListeners();
   }, []);
 
-  // Elapsed capture timer starts only once microphone samples are flowing.
   useEffect(() => {
     if (state !== "streaming" || !isVisible || !captureReady) return;
     const id = setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => clearInterval(id);
   }, [state, isVisible, captureReady]);
 
-  // Stick to the bottom as text streams in — but only while pinned, so a user who
-  // has scrolled up to read history isn't yanked back down by the next chunk.
   useLayoutEffect(() => {
     const el = capRef.current;
     if (!el) return;
-    // Fade the top edge only once text actually overflows the cap.
     setOverflowing(el.scrollHeight > el.clientHeight + 1);
     if (pinnedRef.current) el.scrollTop = el.scrollHeight;
   }, [streamText]);
 
-  // `session` re-runs this when a new Live session starts mid-load (e.g. a
-  // retry during a cold load), since the reset doesn't change the other deps.
   useEffect(() => {
     if (modelLoadSlow && state === "streaming") setLoadNoticeShown(true);
   }, [modelLoadSlow, state, session]);
 
-  // Each fresh streaming session starts pinned to the bottom, fade cleared.
   useEffect(() => {
     pinnedRef.current = true;
     setOverflowing(false);
@@ -391,7 +412,6 @@ const RecordingOverlay: React.FC = () => {
     : "";
   const measuredBannerText = shownNotice ? noticeTitle : sentTitle;
 
-  // CSS can't animate to an intrinsic width, so a notice/sent pill gets a measured one.
   useLayoutEffect(() => {
     const probe = noticeProbeRef.current;
     if (!probe) return;
@@ -402,7 +422,6 @@ const RecordingOverlay: React.FC = () => {
 
   if (!isVisible && !shownNotice && !shownSent) return null;
 
-  // Re-pin when the user is within ~a line of the bottom; unpin otherwise.
   const handleStreamScroll = () => {
     const el = capRef.current;
     if (!el) return;
@@ -411,7 +430,50 @@ const RecordingOverlay: React.FC = () => {
 
   const handleCycleMode = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (projectPickerOpen) {
+      closeProjectPicker();
+    }
     void commands.cycleActiveCaptureMode();
+  };
+
+  const handleToggleProjectPicker = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (projectPickerOpen) {
+      closeProjectPicker();
+      return;
+    }
+    void commands.setOverlayProjectPickerOpen(true);
+    setProjectPickerOpen(true);
+    try {
+      const [list, settings] = await Promise.all([
+        commands.listT3CodeProjects(),
+        commands.getAppSettings(),
+      ]);
+      setProjects(list);
+      if (settings.status === "ok") {
+        setSelectedProjectValue(settings.data.t3_code_project ?? "");
+      }
+    } catch {
+      // Keep previously loaded projects if lookup fails.
+    }
+  };
+
+  const handlePickProject = async (
+    e: React.MouseEvent,
+    project: T3CodeProjectInfo,
+  ) => {
+    e.stopPropagation();
+    const nextValue = project.is_scratch ? "" : project.workspace_root;
+    setSelectedProjectValue(nextValue);
+    setProjectLabel(project.title);
+    closeProjectPicker();
+    await commands.selectT3CodeProject(nextValue);
+  };
+
+  const isProjectSelected = (project: T3CodeProjectInfo) => {
+    const current = selectedProjectValue.trim();
+    if (!current) return project.is_scratch;
+    return current === project.workspace_root || current === project.project_id;
   };
 
   const fmtTime = (s: number) =>
@@ -422,6 +484,9 @@ const RecordingOverlay: React.FC = () => {
     : t("overlay.transcribing");
 
   const isSpecialMode = captureMode !== "transcribe";
+  const showProjectPill =
+    captureMode === "t3_new_thread" ||
+    (captureMode === "t3_continue_thread" && !targetThreadTitle);
   const modeClass = `mode-${captureMode}`;
 
   const modeLabel =
@@ -432,6 +497,9 @@ const RecordingOverlay: React.FC = () => {
         : captureMode === "t3_continue_thread"
           ? t("overlay.modes.t3ContinueThread")
           : t("overlay.modes.transcribe");
+
+  const displayProjectName =
+    projectLabel || t("settings.t3Code.project.useScratch");
 
   const renderModeChip = (interactive: boolean) => {
     if (!isSpecialMode) return null;
@@ -458,6 +526,59 @@ const RecordingOverlay: React.FC = () => {
       </span>
     );
   };
+
+  const renderProjectPill = (interactive: boolean) => {
+    if (!showProjectPill) return null;
+    if (interactive) {
+      return (
+        <button
+          type="button"
+          className={`sproj-chip ${projectPickerOpen ? "active" : ""}`}
+          onClick={(e) => void handleToggleProjectPicker(e)}
+          aria-label={t("overlay.selectProject")}
+          title={t("overlay.selectProject")}
+        >
+          <FolderMiniIcon />
+          <span className="sproj-text">{displayProjectName}</span>
+          <ChevronIcon open={projectPickerOpen} />
+        </button>
+      );
+    }
+    return (
+      <span className="sproj-chip sproj-static">
+        <FolderMiniIcon />
+        <span className="sproj-text">{displayProjectName}</span>
+      </span>
+    );
+  };
+
+  const projectPickerPanel = showProjectPill && projectPickerOpen && (
+    <div className="sproj-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="sproj-list">
+        {projects.length === 0 ? (
+          <div className="sproj-empty">{t("overlay.noProjects")}</div>
+        ) : (
+          projects.map((project) => {
+            const selected = isProjectSelected(project);
+            return (
+              <button
+                key={project.project_id}
+                type="button"
+                className={`sproj-item ${selected ? "selected" : ""}`}
+                onClick={(e) => void handlePickProject(e, project)}
+              >
+                <span className="sproj-item-l">
+                  <FolderMiniIcon />
+                  <span className="sproj-item-title">{project.title}</span>
+                </span>
+                {selected && <CheckMiniIcon />}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
 
   // ---- Shared building blocks (one visual language for every overlay form) ----
   const waveform = (
@@ -490,18 +611,19 @@ const RecordingOverlay: React.FC = () => {
     </button>
   );
 
-  // dot + optional mode badge (left) | waveform (center) | timer + cancel (right)
+  // dot + optional mode & project pills (left) | waveform (center) | timer + cancel (right)
   const listeningRow = (
     showTimer: boolean,
     showCancel: boolean,
-    showInlineModeChip: boolean,
+    showInlinePills: boolean,
   ) => (
     <div
-      className={`sbase ${showInlineModeChip && isSpecialMode ? "sbase-tagged" : ""}`}
+      className={`sbase ${showInlinePills && isSpecialMode ? "sbase-tagged" : ""}`}
     >
       <div className="sbase-l">
         <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
-        {showInlineModeChip && renderModeChip(true)}
+        {showInlinePills && renderModeChip(true)}
+        {showInlinePills && renderProjectPill(true)}
       </div>
       {waveform}
       <div className="sbase-r">
@@ -511,7 +633,6 @@ const RecordingOverlay: React.FC = () => {
     </div>
   );
 
-  // spinner (left) | label (center) | cancel (right)
   const workingRow = (label: string, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
@@ -563,6 +684,7 @@ const RecordingOverlay: React.FC = () => {
             <span className="smode-bar-thread">{targetThreadTitle}</span>
           )}
         </div>
+        {showProjectPill && renderProjectPill(interactive)}
       </div>
     );
   };
@@ -575,19 +697,12 @@ const RecordingOverlay: React.FC = () => {
       streamText.committed.length > 0 || streamText.tentative.length > 0;
     const working = !liveNotice && !liveSent && phase === "working";
     const isListeningLive = !liveNotice && !liveSent && !working;
-    // A notice keeps the transcript; with none, the panel explains the notice.
     const noticeText =
       liveNotice && !hasText
         ? (noticeDisplay(liveNotice.code).explanation?.(t) ?? liveNotice.detail)
         : null;
-    // While listening, a slow model load opens the panel with a notice where the
-    // text would be, so speech that isn't transcribing yet doesn't look ignored.
     const loadingNotice =
       !liveNotice && !liveSent && modelLoadSlow && !working && !hasText;
-    // Keep the panel open whenever there's text — even while finalizing — so the
-    // transcript stays put under a working spinner instead of collapsing and
-    // squishing the text mid-stream. Only fall back to the small working pill
-    // when there was no text to preserve.
     const open = liveNotice
       ? hasText || !!noticeText
       : liveSent
@@ -608,6 +723,8 @@ const RecordingOverlay: React.FC = () => {
         <div
           key={session}
           className={`scard ${modeClass} ${isSpecialMode ? "has-mode" : ""} ${
+            showProjectPill ? "has-project-pill" : ""
+          } ${projectPickerOpen ? "picker-open" : ""} ${
             open ? "open" : ""
           } ${collapsed ? "working" : ""} ${
             isVisible ? "" : "leaving"
@@ -619,6 +736,7 @@ const RecordingOverlay: React.FC = () => {
           }
           onClick={dismissBanner}
         >
+          {projectPickerPanel}
           <div className="stext">
             <div className="stext-clip">
               {open && renderLiveModeBar(isListeningLive)}
@@ -638,8 +756,6 @@ const RecordingOverlay: React.FC = () => {
                     {streamText.committed ? streamText.committed + " " : ""}
                   </span>
                   <span className="tentative">{streamText.tentative}</span>
-                  {/* Drop the blinking caret once finalizing — it's no longer
-                      capturing, and a static spinner conveys the work. */}
                   {!working && !loadingNotice && !liveNotice && !liveSent && (
                     <span className="scaret" />
                   )}
@@ -659,8 +775,7 @@ const RecordingOverlay: React.FC = () => {
     );
   }
 
-  // ---- Minimal overlay: exactly one row at a time — waveform (recording), or a
-  // spinner + label (transcribing / processing / sending_t3). Never both.
+  // ---- Minimal overlay ----
   const working =
     state === "transcribing" ||
     state === "processing" ||
@@ -680,11 +795,14 @@ const RecordingOverlay: React.FC = () => {
       {bannerProbe}
       <div
         className={`scard compact ${modeClass} ${isSpecialMode ? "has-mode" : ""} ${
+          showProjectPill ? "has-project-pill" : ""
+        } ${projectPickerOpen ? "picker-open" : ""} ${
           working && isVisible ? "cworking" : ""
         } ${noticeClass}`}
         style={shownNotice || shownSent ? { width: bannerWidth } : undefined}
         onClick={dismissBanner}
       >
+        {projectPickerPanel}
         {shownNotice
           ? noticeRow
           : shownSent

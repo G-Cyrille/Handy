@@ -14,6 +14,7 @@ import {
 import {
   commands,
   type PostProcessActionMode,
+  type T3CodeProjectInfo,
   type T3CodeStatus,
   type T3CodeThreadInfo,
   type T3CodeThreadUpdatedEvent,
@@ -69,6 +70,7 @@ export const T3CodeSettings: React.FC = () => {
   const [providerDraft, setProviderDraft] = useState(providerSetting);
   const [modelDraft, setModelDraft] = useState(modelSetting);
   const [status, setStatus] = useState<T3CodeStatus | null>(null);
+  const [projects, setProjects] = useState<T3CodeProjectInfo[]>([]);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
   useEffect(() => {
@@ -90,8 +92,12 @@ export const T3CodeSettings: React.FC = () => {
   const loadStatus = useCallback(async () => {
     setIsCheckingStatus(true);
     try {
-      const result = await commands.getT3CodeStatus();
+      const [result, projectList] = await Promise.all([
+        commands.getT3CodeStatus(),
+        commands.listT3CodeProjects(),
+      ]);
       setStatus(result);
+      setProjects(projectList);
     } finally {
       setIsCheckingStatus(false);
     }
@@ -104,6 +110,7 @@ export const T3CodeSettings: React.FC = () => {
   useEffect(() => {
     let unlistenThread: (() => void) | undefined;
     let unlistenMode: (() => void) | undefined;
+    let unlistenProject: (() => void) | undefined;
     const setup = async () => {
       unlistenThread = await listen<T3CodeThreadUpdatedEvent>(
         "t3-code-thread-updated",
@@ -118,11 +125,16 @@ export const T3CodeSettings: React.FC = () => {
           void refreshSettings();
         },
       );
+      unlistenProject = await listen<string>("t3-code-project-changed", () => {
+        void refreshSettings();
+        void loadStatus();
+      });
     };
     void setup();
     return () => {
       unlistenThread?.();
       unlistenMode?.();
+      unlistenProject?.();
     };
   }, [refreshSettings, loadStatus]);
 
@@ -267,6 +279,39 @@ export const T3CodeSettings: React.FC = () => {
           layout="stacked"
           grouped={true}
         >
+          {projects.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1 pb-2">
+              {projects.slice(0, 10).map((project) => {
+                const selected =
+                  projectSetting.trim() === ""
+                    ? project.is_scratch
+                    : projectSetting.trim() === project.workspace_root ||
+                      projectSetting.trim() === project.project_id;
+                return (
+                  <button
+                    key={project.project_id}
+                    type="button"
+                    disabled={isUpdating("t3_code_project")}
+                    onClick={() => {
+                      const next = project.is_scratch
+                        ? ""
+                        : project.workspace_root;
+                      setProjectDraft(next);
+                      void updateSetting("t3_code_project", next);
+                    }}
+                    className={`px-2.5 py-1 rounded-md border text-xs font-medium transition-colors cursor-pointer truncate max-w-[180px] ${
+                      selected
+                        ? "border-logo-primary bg-logo-primary/15 text-text"
+                        : "border-line bg-wash/60 text-ink-2 hover:text-text hover:bg-wash"
+                    }`}
+                    title={project.workspace_root}
+                  >
+                    {project.title}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="flex items-center gap-2 pt-1">
             <Input
               type="text"

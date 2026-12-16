@@ -5,6 +5,7 @@ use crate::portable;
 use crate::screenshot::CapturedScreenshot;
 use crate::settings;
 use log::{debug, info, warn};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,17 @@ const T3_STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CAPTURE_SETS: usize = 50;
 
 static CAPTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Summary of a T3 Code project discovered from local T3 Code state,
+/// ordered by most recently used (latest thread or project activity).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct T3CodeProjectInfo {
+    pub project_id: String,
+    pub title: String,
+    pub workspace_root: String,
+    pub last_used_at: String,
+    pub is_scratch: bool,
+}
 
 /// Summary of a T3 Code thread returned by `t3 thread list --json`.
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -96,10 +108,119 @@ pub fn expand_home_dir(raw: &str) -> String {
 
 /// Default T3 Code Scratch ("No project") directory.
 pub fn default_scratch_project_path() -> String {
-    home_dir()
-        .map(|home| home.join(".t3").join("scratch"))
+    t3_home_dir()
+        .map(|home| home.join("scratch"))
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "~/.t3/scratch".to_string())
+}
+
+fn t3_home_dir() -> Option<PathBuf> {
+    std::env::var_os("T3CODE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".t3")))
+}
+
+fn t3_state_db_path() -> Option<PathBuf> {
+    t3_home_dir().map(|dir| dir.join("userdata").join("statev2.sqlite"))
+}
+
+/// Read non-deleted, non-archived T3 Code projects ordered by most recent usage
+/// (matching T3 Code's sidebar ordering).
+pub fn load_projects_from_db(
+    db_path: &Path,
+    scratch_path: &str,
+) -> Result<Vec<T3CodeProjectInfo>, String> {
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Failed to open T3 Code database: {e}"))?;
+    let _ = conn.busy_timeout(Duration::from_millis(200));
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.project_id,
+                    p.title,
+                    p.workspace_root,
+                    COALESCE(MAX(t.updated_at), p.updated_at) AS last_used_at
+             FROM projection_projects p
+             LEFT JOIN orchestration_v2_projection_threads t
+               ON t.project_id = p.project_id AND t.deleted_at IS NULL
+             WHERE p.deleted_at IS NULL AND p.archived_at IS NULL
+             GROUP BY p.project_id
+             ORDER BY last_used_at DESC, p.title COLLATE NOCASE ASC",
+        )
+        .map_err(|e| format!("Failed to query T3 Code projects: {e}"))?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let project_id: String = row.get(0)?;
+            let title: String = row.get(1)?;
+            let workspace_root: String = row.get(2)?;
+            let last_used_at: String = row.get(3)?;
+            let is_scratch = workspace_root == scratch_path;
+            Ok(T3CodeProjectInfo {
+                project_id,
+                title,
+                workspace_root,
+                last_used_at,
+                is_scratch,
+            })
+        })
+        .map_err(|e| format!("Failed to iterate T3 Code projects: {e}"))?;
+
+    let mut projects = Vec::new();
+    for row in rows {
+        match row {
+            Ok(project) => projects.push(project),
+            Err(err) => warn!("Skipping unreadable T3 Code project row: {err}"),
+        }
+    }
+    Ok(projects)
+}
+
+/// Discover T3 Code projects ordered by most recently used.
+pub fn discover_t3_code_projects() -> Vec<T3CodeProjectInfo> {
+    let scratch = default_scratch_project_path();
+    let Some(db_path) = t3_state_db_path() else {
+        return Vec::new();
+    };
+    if !db_path.is_file() {
+        return Vec::new();
+    }
+    match load_projects_from_db(&db_path, &scratch) {
+        Ok(projects) => projects,
+        Err(err) => {
+            warn!(
+                "Could not load T3 Code projects from {}: {err}",
+                db_path.display()
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Human-readable short label for the currently selected T3 Code project.
+pub fn resolve_project_display_name(configured: &str) -> String {
+    let resolved = resolve_project_arg(configured);
+    let scratch = default_scratch_project_path();
+    let projects = discover_t3_code_projects();
+    if let Some(found) = projects
+        .iter()
+        .find(|p| p.workspace_root == resolved || p.project_id == configured.trim())
+    {
+        return found.title.clone();
+    }
+    if configured.trim().is_empty() || resolved == scratch {
+        return "No project".to_string();
+    }
+    Path::new(&resolved)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or(resolved)
 }
 
 /// Resolve the configured project (falling back to Scratch when empty).
@@ -734,10 +855,36 @@ pub fn change_post_process_action_mode_setting(
 
 #[tauri::command]
 #[specta::specta]
+pub fn list_t3_code_projects() -> Vec<T3CodeProjectInfo> {
+    discover_t3_code_projects()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn select_t3_code_project(app: AppHandle, project: String) -> Result<String, String> {
+    let trimmed = project.trim();
+    let scratch = default_scratch_project_path();
+    let stored = if trimmed.is_empty() || expand_home_dir(trimmed) == scratch {
+        String::new()
+    } else {
+        trimmed.to_string()
+    };
+    let mut current = settings::get_settings(&app);
+    current.t3_code_project = stored.clone();
+    settings::write_settings(&app, current);
+    crate::actions::refresh_active_overlay_mode(&app);
+    let _ = app.emit("t3-code-project-changed", &stored);
+    Ok(resolve_project_display_name(&stored))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_t3_code_project_setting(app: AppHandle, project: String) -> Result<(), String> {
     let mut current = settings::get_settings(&app);
     current.t3_code_project = project.trim().to_string();
     settings::write_settings(&app, current);
+    crate::actions::refresh_active_overlay_mode(&app);
+    let _ = app.emit("t3-code-project-changed", project.trim());
     Ok(())
 }
 
@@ -878,6 +1025,47 @@ mod tests {
     #[test]
     fn resolve_project_arg_falls_back_to_scratch() {
         let resolved = resolve_project_arg("   ");
-        assert!(resolved.ends_with(".t3/scratch"));
+        assert!(resolved.ends_with(".t3/scratch") || resolved.ends_with("scratch"));
+    }
+
+    #[test]
+    fn load_projects_from_db_sorts_by_most_recent_thread_activity_and_skips_archived() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("statev2.sqlite");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projection_projects (
+                project_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                workspace_root TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT,
+                archived_at TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_threads (
+                thread_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT
+            );
+            INSERT INTO projection_projects VALUES
+                ('p-old', 'OldProj', '/tmp/old', '2026-01-01T00:00:00Z', NULL, NULL),
+                ('p-scratch', 'No project', '/tmp/scratch', '2026-01-02T00:00:00Z', NULL, NULL),
+                ('p-archived', 'Archived', '/tmp/arch', '2026-12-01T00:00:00Z', NULL, '2026-12-01T00:00:00Z'),
+                ('p-deleted', 'Deleted', '/tmp/del', '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z', NULL);
+            INSERT INTO orchestration_v2_projection_threads VALUES
+                ('t-1', 'p-old', '2026-12-16T10:00:00Z', NULL),
+                ('t-2', 'p-scratch', '2026-12-15T10:00:00Z', NULL),
+                ('t-3', 'p-scratch', '2026-12-17T10:00:00Z', '2026-12-17T11:00:00Z');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let projects = load_projects_from_db(&db_path, "/tmp/scratch").unwrap();
+        assert_eq!(projects.len(), 2);
+        assert_eq!(projects[0].project_id, "p-old");
+        assert!(!projects[0].is_scratch);
+        assert_eq!(projects[1].project_id, "p-scratch");
+        assert!(projects[1].is_scratch);
     }
 }

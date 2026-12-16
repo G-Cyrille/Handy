@@ -1304,6 +1304,25 @@ async cycleActiveCaptureMode() : Promise<Result<OverlayCaptureMode, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Expand or collapse the recording overlay window so the inline MRU T3 Code
+ * project picker fits without clipping while keeping the card anchored to the
+ * same screen edge.
+ */
+async setOverlayProjectPickerOpen(open: boolean) : Promise<void> {
+    await TAURI_INVOKE("set_overlay_project_picker_open", { open });
+},
+async listT3CodeProjects() : Promise<T3CodeProjectInfo[]> {
+    return await TAURI_INVOKE("list_t3_code_projects");
+},
+async selectT3CodeProject(project: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_t3_code_project", { project }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getT3CodeStatus() : Promise<T3CodeStatus> {
     return await TAURI_INVOKE("get_t3_code_status");
 },
@@ -1953,6 +1972,11 @@ export type StreamTextEvent = { committed: string; tentative: string }
  * Semantic kind of "working" phase, used to localize the spinner label.
  */
 export type StreamWorkKind = "transcribing" | "polishing" | "sendingtot3"
+/**
+ * Summary of a T3 Code project discovered from local T3 Code state,
+ * ordered by most recently used (latest thread or project activity).
+ */
+export type T3CodeProjectInfo = { project_id: string; title: string; workspace_root: string; last_used_at: string; is_scratch: boolean }
 /**
  * Live connection status & recent threads for the T3 Code settings screen.
  */

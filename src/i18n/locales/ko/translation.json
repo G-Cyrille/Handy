@@ -1110,7 +1110,9 @@
       "t3NewThread": "T3 · New",
       "t3ContinueThread": "T3 · Continue"
     },
-    "cycleMode": "Click to switch mode (AI → T3 New → T3 Continue)"
+    "cycleMode": "Click to switch mode (AI → T3 New → T3 Continue)",
+    "selectProject": "Select T3 Code project",
+    "noProjects": "No T3 Code projects found"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}}이(가) 단축키 1개를 차단하고 있을 수 있습니다",
