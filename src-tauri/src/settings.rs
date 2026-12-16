@@ -121,6 +121,28 @@ pub struct PostProcessProvider {
     pub api_format: PostProcessApiFormat,
 }
 
+/// Which action the Post-Processing shortcut executes when recording finishes.
+/// Can be rotated live during recording by clicking the mode badge in the overlay,
+/// and is persisted for the next recording.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PostProcessActionMode {
+    #[default]
+    PostProcess,
+    T3NewThread,
+    T3ContinueThread,
+}
+
+impl PostProcessActionMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::PostProcess => Self::T3NewThread,
+            Self::T3NewThread => Self::T3ContinueThread,
+            Self::T3ContinueThread => Self::PostProcess,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {
@@ -594,6 +616,9 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
+    /// Active action executed by the Post-Processing shortcut (`IA` / `T3 New` / `T3 Continue`).
+    #[serde(default)]
+    pub post_process_action_mode: PostProcessActionMode,
     /// Target T3 Code project ID or directory path for new threads.
     /// Empty defaults to `~/.t3/scratch` ("No project").
     #[serde(default)]
@@ -1072,27 +1097,6 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: "ctrl+alt+shift+super+m".into(),
         },
     );
-    bindings.insert(
-        "t3_new_thread".into(),
-        ShortcutBinding {
-            id: "t3_new_thread".into(),
-            name: "New T3 Code Thread".into(),
-            description: "Record speech and screen captures into a new T3 Code thread.".into(),
-            default_binding: "ctrl+alt+shift+super+t".into(),
-            current_binding: "ctrl+alt+shift+super+t".into(),
-        },
-    );
-    bindings.insert(
-        "t3_continue_thread".into(),
-        ShortcutBinding {
-            id: "t3_continue_thread".into(),
-            name: "Continue T3 Code Thread".into(),
-            description: "Record speech and screen captures into the previous T3 Code thread."
-                .into(),
-            default_binding: "ctrl+alt+shift+super+y".into(),
-            current_binding: "ctrl+alt+shift+super+y".into(),
-        },
-    );
 
     AppSettings {
         settings_schema_version: default_settings_schema_version(),
@@ -1166,6 +1170,7 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
+        post_process_action_mode: PostProcessActionMode::default(),
         t3_code_project: String::new(),
         t3_code_include_screenshots: default_t3_code_include_screenshots(),
         t3_code_open_after_send: false,
@@ -1252,6 +1257,15 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
             if let std::collections::hash_map::Entry::Vacant(entry) = settings.bindings.entry(key) {
                 debug!("Adding missing binding: {}", entry.key());
                 entry.insert(value);
+                updated = true;
+            }
+        }
+
+        // Remove retired T3 Code standalone bindings (now routed through the
+        // Post-Processing shortcut with live mode rotation in the overlay).
+        for retired in ["t3_new_thread", "t3_continue_thread"] {
+            if settings.bindings.remove(retired).is_some() {
+                debug!("Removed retired binding: {}", retired);
                 updated = true;
             }
         }

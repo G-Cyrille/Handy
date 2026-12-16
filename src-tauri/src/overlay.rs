@@ -20,12 +20,14 @@ pub enum OverlayCaptureMode {
     T3ContinueThread,
 }
 
-/// Metadata emitted to the recording overlay right before a session starts.
+/// Metadata emitted to the recording overlay right before a session starts
+/// (or when the user clicks the mode badge to rotate modes mid-recording).
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct OverlayModePayload {
     pub mode: OverlayCaptureMode,
     pub thread_title: Option<String>,
     pub include_screenshots: bool,
+    pub can_cycle: bool,
 }
 
 /// Confirmation metadata shown briefly after sending a capture to T3 Code.

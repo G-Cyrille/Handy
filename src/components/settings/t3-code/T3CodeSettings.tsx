@@ -2,17 +2,18 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
-  Check,
-  Copy,
+  CornerDownRight,
   ExternalLink,
   FolderOpen,
+  Plus,
   RefreshCcw,
   RotateCcw,
+  Sparkles,
 } from "lucide-react";
 import {
   commands,
+  type PostProcessActionMode,
   type T3CodeStatus,
   type T3CodeThreadInfo,
   type T3CodeThreadUpdatedEvent,
@@ -24,14 +25,35 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ShortcutInput } from "../ShortcutInput";
 
-const CLI_NEW_FLAG = "--toggle-t3-new-thread";
-const CLI_CONTINUE_FLAG = "--toggle-t3-continue-thread";
+const ACTION_MODES: {
+  value: PostProcessActionMode;
+  labelKey: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    value: "post_process",
+    labelKey: "settings.t3Code.activeMode.options.postProcess",
+    Icon: Sparkles,
+  },
+  {
+    value: "t3_new_thread",
+    labelKey: "settings.t3Code.activeMode.options.t3NewThread",
+    Icon: Plus,
+  },
+  {
+    value: "t3_continue_thread",
+    labelKey: "settings.t3Code.activeMode.options.t3ContinueThread",
+    Icon: CornerDownRight,
+  },
+];
 
 export const T3CodeSettings: React.FC = () => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, refreshSettings, isUpdating } =
     useSettings();
 
+  const activeActionMode =
+    getSetting("post_process_action_mode") ?? "post_process";
   const projectSetting = getSetting("t3_code_project") ?? "";
   const includeScreenshots = getSetting("t3_code_include_screenshots") ?? true;
   const openAfterSend = getSetting("t3_code_open_after_send") ?? false;
@@ -48,7 +70,6 @@ export const T3CodeSettings: React.FC = () => {
   const [modelDraft, setModelDraft] = useState(modelSetting);
   const [status, setStatus] = useState<T3CodeStatus | null>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
-  const [copiedFlag, setCopiedFlag] = useState<string | null>(null);
 
   useEffect(() => {
     setProjectDraft(projectSetting);
@@ -81,19 +102,27 @@ export const T3CodeSettings: React.FC = () => {
   }, [loadStatus, projectSetting, cliPathSetting]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenThread: (() => void) | undefined;
+    let unlistenMode: (() => void) | undefined;
     const setup = async () => {
-      unlisten = await listen<T3CodeThreadUpdatedEvent>(
+      unlistenThread = await listen<T3CodeThreadUpdatedEvent>(
         "t3-code-thread-updated",
         () => {
           void refreshSettings();
           void loadStatus();
         },
       );
+      unlistenMode = await listen<PostProcessActionMode>(
+        "post-process-action-mode-changed",
+        () => {
+          void refreshSettings();
+        },
+      );
     };
     void setup();
     return () => {
-      unlisten?.();
+      unlistenThread?.();
+      unlistenMode?.();
     };
   }, [refreshSettings, loadStatus]);
 
@@ -138,56 +167,45 @@ export const T3CodeSettings: React.FC = () => {
     await commands.openT3CodeApp(lastThreadLink || null);
   };
 
-  const handleCopyFlag = async (flag: string) => {
-    await writeText(flag);
-    setCopiedFlag(flag);
-    window.setTimeout(() => {
-      setCopiedFlag((current) => (current === flag ? null : current));
-    }, 1500);
-  };
-
   return (
     <div className="max-w-3xl w-full mx-auto space-y-6">
       <SettingsGroup title={t("settings.t3Code.shortcutsTitle")}>
-        <ShortcutInput shortcutId="t3_new_thread" grouped={true} />
-        <ShortcutInput shortcutId="t3_continue_thread" grouped={true} />
         <SettingContainer
-          title={t("settings.t3Code.cliHintTitle")}
-          description={t("settings.t3Code.cliHintDescription")}
-          descriptionMode="tooltip"
+          title={t("settings.t3Code.activeMode.title")}
+          description={t("settings.t3Code.activeMode.description")}
+          descriptionMode="inline"
           layout="stacked"
           grouped={true}
         >
-          <div className="flex flex-col gap-2 pt-1">
-            {[CLI_NEW_FLAG, CLI_CONTINUE_FLAG].map((flag) => (
-              <div
-                key={flag}
-                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-wash border border-line"
-              >
-                <code className="text-xs font-mono text-ink-2 truncate">
-                  {flag}
-                </code>
+          <div className="grid grid-cols-3 gap-1.5 pt-1">
+            {ACTION_MODES.map(({ value, labelKey, Icon }) => {
+              const selected = activeActionMode === value;
+              return (
                 <button
+                  key={value}
                   type="button"
-                  onClick={() => void handleCopyFlag(flag)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-ink-2 hover:text-text rounded hover:bg-line/60 transition-colors cursor-pointer shrink-0"
+                  disabled={isUpdating("post_process_action_mode")}
+                  onClick={() =>
+                    void updateSetting("post_process_action_mode", value)
+                  }
+                  className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                    selected
+                      ? "border-logo-primary bg-logo-primary/15 text-text"
+                      : "border-line bg-wash/60 text-ink-2 hover:text-text hover:bg-wash"
+                  }`}
                 >
-                  {copiedFlag === flag ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-moss" />
-                      <span>{t("settings.t3Code.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>{t("settings.t3Code.copyCommand")}</span>
-                    </>
-                  )}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t(labelKey)}</span>
                 </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </SettingContainer>
+
+        <ShortcutInput
+          shortcutId="transcribe_with_post_process"
+          grouped={true}
+        />
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.t3Code.targetTitle")}>

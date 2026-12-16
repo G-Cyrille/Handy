@@ -354,14 +354,6 @@
           "meeting": {
             "name": "Meeting Shortcut",
             "description": "Start or stop a meeting. Opens the Meetings tab."
-          },
-          "t3_new_thread": {
-            "name": "New T3 Code Thread",
-            "description": "Record speech and screen captures to start a new thread in T3 Code."
-          },
-          "t3_continue_thread": {
-            "name": "Continue T3 Code Thread",
-            "description": "Record speech and screen captures to reply to your previous Handy thread in T3 Code."
           }
         },
         "errors": {
@@ -961,11 +953,7 @@
     },
     "t3Code": {
       "title": "T3 Code",
-      "shortcutsTitle": "Triggers",
-      "cliHintTitle": "CLI Triggers (OpenLogi / Scripts)",
-      "cliHintDescription": "Bind these flags to mouse buttons or external scripts while Handy is running.",
-      "copyCommand": "Copy",
-      "copied": "Copied",
+      "shortcutsTitle": "Trigger",
       "status": {
         "connected": "T3 Code CLI ready",
         "unavailable": "T3 Code CLI not found",
@@ -1016,6 +1004,15 @@
         "title": "Model Override",
         "description": "Optional model slug for new threads (blank uses T3 Code's project default).",
         "placeholder": "Project default"
+      },
+      "activeMode": {
+        "title": "Active Action",
+        "description": "Click the mode badge in the recording overlay to rotate live between these 3 modes. Your choice is remembered for next time.",
+        "options": {
+          "postProcess": "AI Post-Process",
+          "t3NewThread": "T3 · New Thread",
+          "t3ContinueThread": "T3 · Continue"
+        }
       }
     }
   },
@@ -1112,7 +1109,8 @@
       "postProcess": "AI",
       "t3NewThread": "T3 · New",
       "t3ContinueThread": "T3 · Continue"
-    }
+    },
+    "cycleMode": "Click to switch mode (AI → T3 New → T3 Continue)"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} blockiert möglicherweise 1 Tastenkürzel",

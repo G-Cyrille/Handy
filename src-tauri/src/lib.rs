@@ -846,10 +846,12 @@ fn command_bindings() -> Builder<tauri::Wry> {
             notices::get_active_notices,
             notices::dismiss_notice,
             notices::dismiss_overlay_notice,
+            actions::cycle_active_capture_mode,
             t3_code::get_t3_code_status,
             t3_code::select_t3_code_thread,
             t3_code::clear_t3_code_last_thread,
             t3_code::open_t3_code_app,
+            t3_code::change_post_process_action_mode_setting,
             t3_code::change_t3_code_project_setting,
             t3_code::change_t3_code_include_screenshots_setting,
             t3_code::change_t3_code_open_after_send_setting,
@@ -1005,10 +1007,6 @@ pub fn run(cli_args: CliArgs) {
                 signal_handle::send_transcription_input(app, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
-            } else if args.iter().any(|a| a == "--toggle-t3-new-thread") {
-                signal_handle::send_transcription_input(app, "t3_new_thread", "CLI");
-            } else if args.iter().any(|a| a == "--toggle-t3-continue-thread") {
-                signal_handle::send_transcription_input(app, "t3_continue_thread", "CLI");
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -1242,10 +1240,6 @@ pub fn run(cli_args: CliArgs) {
                     "transcribe_with_post_process",
                     "CLI",
                 );
-            } else if cli_args.toggle_t3_new_thread {
-                signal_handle::send_transcription_input(&app_handle, "t3_new_thread", "CLI");
-            } else if cli_args.toggle_t3_continue_thread {
-                signal_handle::send_transcription_input(&app_handle, "t3_continue_thread", "CLI");
             }
 
             Ok(())
