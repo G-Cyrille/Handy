@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use log::{debug, error, info};
-use transcribe_cpp::StreamOptions;
+use transcribe_cpp::{StreamExtension, StreamOptions, VoxtralRealtimeStreamOptions};
 
 use super::chunked::{ChunkSetup, ChunkedDecode, PendingSetup};
 use super::policy::LiveDecode;
@@ -140,6 +140,27 @@ fn finish_chunks(
     }
 }
 
+/// Voxtral Realtime's streaming default looks 480 ms ahead and drops whole
+/// phrases of real dictation. At 2.4 s, its final decode matches a batch run
+/// over the same audio and the recording finishes about 0.6 s later. The
+/// preview then trails speech by 2.4 s.
+const VOXTRAL_REALTIME_DELAY_TOKENS: i32 = 30;
+
+/// CommitPolicy::Auto, with each family's own streaming strategy except
+/// Voxtral Realtime's delay.
+fn stream_options(info: &LoadedInfo) -> StreamOptions {
+    let family = (info.arch == "voxtral_realtime").then(|| {
+        StreamExtension::VoxtralRealtime(VoxtralRealtimeStreamOptions {
+            num_delay_tokens: Some(VOXTRAL_REALTIME_DELAY_TOKENS),
+            ..Default::default()
+        })
+    });
+    StreamOptions {
+        family,
+        ..Default::default()
+    }
+}
+
 /// A stream the model decodes as audio arrives, with preview text emitted
 /// to the overlay.
 struct StreamSession<'a> {
@@ -186,11 +207,9 @@ impl<'a> StreamSession<'a> {
         // Run the stream in the engine's worker process. Feeds are queued
         // without waiting; a crashed or hung worker makes finalize report no
         // result, and the caller falls back to batch transcription.
-        // StreamOptions::default() uses CommitPolicy::Auto and lets the
-        // family pick its own streaming strategy (no family-specific ext).
         let stream = match tm.engine.start_stream(
             setup.run_options.clone(),
-            StreamOptions::default(),
+            stream_options(info),
             on_progress,
         ) {
             Ok(stream) => stream,
