@@ -34,6 +34,7 @@
   --ov-rest-w: 172px; /* resting compact pill (minimal, classic transcribe) */
   --ov-pill-w: 184px; /* base width / Live pill before it opens or collapses */
   --ov-tagged-w: 272px; /* resting pill for AI / T3 modes with inline mode tag */
+  --ov-t3-project-w: 374px; /* resting pill with both mode pill + project pill */
   --ov-work-w: 224px; /* working pill (transcribing / polishing / sending) */
   --ov-open-w: 392px; /* Live panel, expanded */
   --ov-base-h: 40px; /* control-row height (.sbase) */
@@ -208,6 +209,13 @@
 .scard.has-mode:not(.open):not(.working):not(.cworking):not(.cnotice) {
   width: var(--ov-tagged-w);
 }
+.scard.has-project-pill:not(.open):not(.working):not(.cworking):not(.cnotice) {
+  width: var(--ov-t3-project-w);
+}
+.scard.picker-open {
+  width: var(--ov-open-w);
+  border-radius: 16px;
+}
 @keyframes scard-pop {
   from {
     opacity: 0;
@@ -241,6 +249,13 @@
 }
 .scard.compact.has-mode:not(.cworking):not(.cnotice) {
   width: var(--ov-tagged-w);
+}
+.scard.compact.has-project-pill:not(.cworking):not(.cnotice) {
+  width: var(--ov-t3-project-w);
+}
+.scard.compact.picker-open {
+  width: var(--ov-open-w);
+  border-radius: 16px;
 }
 .scard.compact.cworking {
   width: var(--ov-work-w);
@@ -350,6 +365,144 @@
   flex: none;
   display: block;
   opacity: 0.8;
+}
+
+/* T3 Code project pill (next to the mode badge) */
+.sproj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  max-width: 132px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--s-border);
+  background: var(--s-hair);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 100ms ease;
+}
+.scard.open .sproj-chip {
+  max-width: 185px;
+}
+.sproj-chip.sproj-static {
+  cursor: default;
+}
+.sproj-chip:not(.sproj-static):hover,
+.sproj-chip.active {
+  border-color: var(--s-mode-border);
+  background: var(--s-mode-chip-bg);
+}
+.sproj-chip:not(.sproj-static):active {
+  transform: scale(0.96);
+}
+.sproj-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--s-muted);
+}
+.sproj-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  line-height: 1;
+}
+.sproj-chev {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--s-muted);
+  transition: transform 160ms ease;
+}
+.sproj-chev.open {
+  transform: rotate(180deg);
+}
+
+/* Inline MRU T3 Code project picker panel inside the overlay card */
+.sproj-panel {
+  border-bottom: 1px solid var(--s-hair);
+  padding: 6px;
+}
+.ov-stage.top .sproj-panel {
+  border-bottom: 0;
+  border-top: 1px solid var(--s-hair);
+}
+.sproj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 164px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.sproj-list::-webkit-scrollbar {
+  display: none;
+}
+.sproj-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color 120ms ease;
+}
+.sproj-item:hover {
+  background: var(--s-hair);
+}
+.sproj-item.selected {
+  background: var(--s-mode-chip-bg);
+  color: var(--s-accent);
+  font-weight: 600;
+}
+.sproj-item.selected .sproj-icon {
+  color: var(--s-accent);
+}
+.sproj-item-l {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.sproj-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sproj-check {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--s-accent);
+}
+.sproj-empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--s-muted);
+  text-align: center;
 }
 
 /* Header strip in expanded Live panel for non-default capture modes */

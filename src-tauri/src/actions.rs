@@ -171,12 +171,28 @@ fn build_overlay_mode_payload(
     } else {
         None
     };
+    let project_label =
+        is_t3_mode(mode).then(|| t3_code::resolve_project_display_name(&settings.t3_code_project));
     OverlayModePayload {
         mode,
         thread_title,
+        project_label,
         include_screenshots,
         can_cycle,
     }
+}
+
+/// Re-emit the active overlay mode metadata (e.g. after selecting a different T3
+/// Code project while recording).
+pub fn refresh_active_overlay_mode(app: &AppHandle) {
+    let mode = *ACTIVE_CAPTURE_MODE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if mode == OverlayCaptureMode::Transcribe {
+        return;
+    }
+    let settings = get_settings(app);
+    set_overlay_mode(app, build_overlay_mode_payload(&settings, mode, true));
 }
 
 /// Rotate the active Post-Processing capture mode (`IA` → `T3 New` → `T3 Continue` → `IA`)

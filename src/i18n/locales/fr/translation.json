@@ -1110,7 +1110,9 @@
       "t3NewThread": "T3 · Nouveau",
       "t3ContinueThread": "T3 · Suite"
     },
-    "cycleMode": "Cliquer pour changer de mode (IA → T3 Nouveau → T3 Suite)"
+    "cycleMode": "Cliquer pour changer de mode (IA → T3 Nouveau → T3 Suite)",
+    "selectProject": "Choisir le projet T3 Code",
+    "noProjects": "Aucun projet T3 Code détecté"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} bloque peut-être 1 raccourci",

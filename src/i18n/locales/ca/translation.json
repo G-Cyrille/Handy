@@ -1110,7 +1110,9 @@
       "t3NewThread": "T3 · New",
       "t3ContinueThread": "T3 · Continue"
     },
-    "cycleMode": "Click to switch mode (AI → T3 New → T3 Continue)"
+    "cycleMode": "Click to switch mode (AI → T3 New → T3 Continue)",
+    "selectProject": "Select T3 Code project",
+    "noProjects": "No T3 Code projects found"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} pot estar blocant 1 drecera",

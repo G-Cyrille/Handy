@@ -21,11 +21,12 @@ pub enum OverlayCaptureMode {
 }
 
 /// Metadata emitted to the recording overlay right before a session starts
-/// (or when the user clicks the mode badge to rotate modes mid-recording).
+/// (or when the user clicks the mode/project badge mid-recording).
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct OverlayModePayload {
     pub mode: OverlayCaptureMode,
     pub thread_title: Option<String>,
+    pub project_label: Option<String>,
     pub include_screenshots: bool,
     pub can_cycle: bool,
 }
@@ -76,15 +77,18 @@ tauri_panel! {
 // On Windows these sizes are additionally multiplied by the accessibility text
 // scale (see windows_text_scale_factor), which WebView2 applies as a zoom.
 //
-// Compact overlay (Minimal / transcribing / processing / T3 modes): the 40h pill
-// animates width up to ~288px for mode badges, working labels and confirmations,
-// so the window provides enough room without clipping.
-const OVERLAY_WIDTH: f64 = 308.0;
+// Compact overlay (Minimal / transcribing / processing / T3 modes with project pill):
+// wide enough to hold the mode pill + project pill + waveform + cancel cleanly.
+const OVERLAY_WIDTH: f64 = 396.0;
 const OVERLAY_HEIGHT: f64 = 52.0;
 
 // Live panel with optional mode header strip + scrolling live transcript
 const OVERLAY_STREAM_WIDTH: f64 = 408.0;
 const OVERLAY_STREAM_HEIGHT: f64 = 148.0;
+
+// Expanded height when the inline T3 Code MRU project picker is open inside the overlay
+const OVERLAY_PICKER_WIDTH: f64 = 408.0;
+const OVERLAY_PICKER_HEIGHT: f64 = 304.0;
 
 const NOTICE_STATE: &str = "notice";
 const LIVE_NOTICE_STATE: &str = "live_notice";
@@ -113,7 +117,10 @@ fn notice_state(session_is_live: bool) -> &'static str {
 
 /// Overlay window size (logical) for a given UI state.
 fn overlay_dimensions(state: &str) -> (f64, f64) {
-    if is_live_state(state) {
+    if OVERLAY_PICKER_OPEN.load(Ordering::SeqCst) && (state == "recording" || state == "streaming")
+    {
+        (OVERLAY_PICKER_WIDTH, OVERLAY_PICKER_HEIGHT)
+    } else if is_live_state(state) {
         (OVERLAY_STREAM_WIDTH, OVERLAY_STREAM_HEIGHT)
     } else {
         (OVERLAY_WIDTH, OVERLAY_HEIGHT)
@@ -567,6 +574,9 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
     if settings.overlay_style == OverlayStyle::None {
         return;
     }
+    if state != "recording" && state != "streaming" {
+        OVERLAY_PICKER_OPEN.store(false, Ordering::SeqCst);
+    }
     OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(is_live_state(state), Ordering::SeqCst);
 
@@ -696,6 +706,55 @@ pub fn set_overlay_mode(app_handle: &AppHandle, payload: OverlayModePayload) {
     let handle = app_handle.clone();
     let _ = app_handle.run_on_main_thread(move || {
         let _ = handle.emit_to("recording_overlay", "overlay-mode", payload);
+    });
+}
+
+/// Expand or collapse the recording overlay window so the inline MRU T3 Code
+/// project picker fits without clipping while keeping the card anchored to the
+/// same screen edge.
+#[tauri::command]
+#[specta::specta]
+pub fn set_overlay_project_picker_open(app_handle: AppHandle, open: bool) {
+    OVERLAY_PICKER_OPEN.store(open, Ordering::SeqCst);
+    if !OVERLAY_SESSION_SHOWING.load(Ordering::SeqCst) {
+        return;
+    }
+    let is_live = OVERLAY_SESSION_LIVE.load(Ordering::SeqCst);
+    let (width, height) = if open {
+        (OVERLAY_PICKER_WIDTH, OVERLAY_PICKER_HEIGHT)
+    } else if is_live {
+        (OVERLAY_STREAM_WIDTH, OVERLAY_STREAM_HEIGHT)
+    } else {
+        (OVERLAY_WIDTH, OVERLAY_HEIGHT)
+    };
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let Some(overlay_window) = handle.get_webview_window("recording_overlay") else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        if LAYER_SHELL_ACTIVE.load(Ordering::SeqCst) {
+            let position = settings::get_settings(&handle).overlay_position;
+            if let Ok(gtk_window) = overlay_window.gtk_window() {
+                configure_layer_shell_surface(&gtk_window, position, width, height);
+            }
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(error) = place_windows_overlay(&handle, &overlay_window, width, height) {
+                log::error!("Failed to resize recording overlay for picker: {error}");
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ =
+                overlay_window.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }));
+            if let Some((x, y)) = calculate_overlay_position(&handle, width, height) {
+                let _ = overlay_window
+                    .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
+            }
+        }
     });
 }
 
@@ -861,8 +920,12 @@ static OVERLAY_SESSION_SHOWING: AtomicBool = AtomicBool::new(false);
 /// can't say: a model that doesn't stream gets the compact pill under Live too.
 static OVERLAY_SESSION_LIVE: AtomicBool = AtomicBool::new(false);
 
+/// Whether the inline T3 Code project picker is currently expanded in the overlay.
+static OVERLAY_PICKER_OPEN: AtomicBool = AtomicBool::new(false);
+
 /// Hides the recording overlay window with fade-out animation
 pub fn hide_recording_overlay(app_handle: &AppHandle) {
+    OVERLAY_PICKER_OPEN.store(false, Ordering::SeqCst);
     OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
     // Always hide the overlay regardless of settings - if setting was changed while recording,
