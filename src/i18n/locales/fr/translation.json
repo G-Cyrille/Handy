@@ -20,7 +20,8 @@
     "history": "Historique",
     "debug": "Débogage",
     "about": "À propos",
-    "meetings": "Réunions"
+    "meetings": "Réunions",
+    "t3Code": "T3 Code"
   },
   "onboarding": {
     "customModelDescription": "Non officiellement pris en charge",
@@ -353,6 +354,14 @@
           "meeting": {
             "name": "Raccourci réunion",
             "description": "Démarrer ou arrêter une réunion. Ouvre l'onglet Réunions."
+          },
+          "t3_new_thread": {
+            "name": "Nouveau thread T3 Code",
+            "description": "Enregistre ta voix et les captures d'écran pour créer un nouveau thread dans T3 Code."
+          },
+          "t3_continue_thread": {
+            "name": "Continuer le thread T3 Code",
+            "description": "Enregistre ta voix et les captures d'écran pour continuer le thread T3 Code précédent."
           }
         },
         "errors": {
@@ -949,6 +958,65 @@
           "details": "Handy utilise ggml pour un traitement rapide et local de la parole en texte. Merci au travail incroyable de Georgi Gerganov et des contributeurs."
         }
       }
+    },
+    "t3Code": {
+      "title": "T3 Code",
+      "shortcutsTitle": "Déclencheurs",
+      "cliHintTitle": "Commandes CLI (OpenLogi / scripts)",
+      "cliHintDescription": "Associe ces options à des boutons de souris ou scripts externes quand Handy est lancé.",
+      "copyCommand": "Copier",
+      "copied": "Copié",
+      "status": {
+        "connected": "CLI T3 Code prêt",
+        "unavailable": "CLI T3 Code introuvable",
+        "checking": "Vérification de T3 Code…",
+        "refresh": "Actualiser"
+      },
+      "targetTitle": "Destination",
+      "project": {
+        "title": "Projet par défaut",
+        "description": "Projet T3 Code où créer les nouveaux threads vocaux. Laisse vide pour « No project » (Scratch).",
+        "useScratch": "Aucun projet (Scratch)",
+        "browse": "Parcourir…",
+        "placeholder": "~/.t3/scratch (Aucun projet)"
+      },
+      "screenshots": {
+        "title": "Joindre les captures d'écran",
+        "description": "Capture tous les écrans actifs au début de l'enregistrement et inclut leurs chemins dans le message T3 Code."
+      },
+      "openAfterSend": {
+        "title": "Ouvrir T3 Code après l'envoi",
+        "description": "Met T3 Code au premier plan une fois le message envoyé. Désactivé par défaut pour rester en arrière-plan."
+      },
+      "lastThread": {
+        "title": "Thread actif à continuer",
+        "description": "Cible utilisée par « Continuer le thread T3 Code ». Mis à jour automatiquement à chaque envoi.",
+        "empty": "Aucun pour l'instant — « Continuer » créera un nouveau thread.",
+        "open": "Ouvrir T3",
+        "clear": "Réinitialiser"
+      },
+      "recentThreads": {
+        "title": "Threads récents du projet",
+        "description": "Clique sur un thread pour en faire la cible de « Continuer le thread T3 Code ».",
+        "empty": "Aucun thread dans ce projet pour l'instant.",
+        "activeBadge": "Actif"
+      },
+      "advancedTitle": "Options avancées",
+      "cliPath": {
+        "title": "Chemin du CLI t3",
+        "description": "Chemin personnalisé optionnel vers le binaire t3. Laisse vide pour détecter ~/.t3/bin/t3.",
+        "placeholder": "Détection auto (~/.t3/bin/t3)"
+      },
+      "provider": {
+        "title": "Provider (optionnel)",
+        "description": "ID d'instance provider T3 Code optionnel (laisse vide pour garder le défaut du projet).",
+        "placeholder": "Défaut du projet"
+      },
+      "model": {
+        "title": "Modèle (optionnel)",
+        "description": "Slug de modèle optionnel pour les nouveaux threads (laisse vide pour garder le défaut du projet).",
+        "placeholder": "Défaut du projet"
+      }
     }
   },
   "footer": {
@@ -1008,7 +1076,9 @@
     "filePostProcessFailedTitle": "Transcrit sans post-traitement",
     "filePostProcessFailed": "Le post-traitement n'a pas abouti, la transcription a donc été enregistrée telle quelle.",
     "fileTranscriptionFailedTitle": "Échec de la transcription du fichier",
-    "transcriptionFailedTitle": "Échec de la transcription"
+    "transcriptionFailedTitle": "Échec de la transcription",
+    "t3CodeSendFailedTitle": "Échec envoi T3 Code",
+    "t3CodeSendFailed": "Handy n'a pas pu envoyer cette capture vers T3 Code. La transcription reste dans l'historique."
   },
   "notices": {
     "errorOne": "{{n}} erreur",
@@ -1033,7 +1103,16 @@
   "overlay": {
     "transcribing": "Transcription...",
     "processing": "Traitement...",
-    "loadingModel": "Chargement du modèle..."
+    "loadingModel": "Chargement du modèle...",
+    "sendingToT3": "Envoi T3…",
+    "sentNewT3": "Nouveau thread T3",
+    "sentContinueT3": "Envoyé au thread",
+    "modes": {
+      "transcribe": "Dictée",
+      "postProcess": "IA",
+      "t3NewThread": "T3 · Nouveau",
+      "t3ContinueThread": "T3 · Suite"
+    }
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} bloque peut-être 1 raccourci",

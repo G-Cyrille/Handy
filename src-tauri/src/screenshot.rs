@@ -256,6 +256,15 @@ impl CapturedScreenshot {
         &self.jpeg
     }
 
+    /// Individual monitor JPEGs when several were captured, or the single capture.
+    pub fn llm_jpegs(&self) -> Vec<&[u8]> {
+        if self.llm_jpegs.is_empty() {
+            vec![&self.jpeg]
+        } else {
+            self.llm_jpegs.iter().map(Vec::as_slice).collect()
+        }
+    }
+
     /// `data:` URL for the persisted panorama.
     pub fn data_url(&self) -> String {
         format!("data:image/jpeg;base64,{}", BASE64.encode(&self.jpeg))

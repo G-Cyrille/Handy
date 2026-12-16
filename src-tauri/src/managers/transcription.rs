@@ -89,6 +89,7 @@ pub enum StreamPhase {
 pub enum StreamWorkKind {
     Transcribing,
     Polishing,
+    SendingToT3,
 }
 
 /// Emitted to switch the streaming overlay to a working spinner.

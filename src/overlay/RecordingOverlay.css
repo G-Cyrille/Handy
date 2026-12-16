@@ -6,7 +6,7 @@
   /* Near-opaque app surface (theme.css --color-background at 98%). Auto-flips
      light/dark with --color-background, so no dark-mode override is needed. */
   --s-surface: color-mix(in srgb, var(--color-background) 98%, transparent);
-  /* Accent = logo pink; flips automatically via --color-logo-primary. */
+  /* Accent = logo pink by default; overridden per capture mode on `.scard`. */
   --s-accent: var(--color-logo-primary);
   /* The rest come from theme.css, which already follows the theme setting. */
   --s-accent-soft: color-mix(
@@ -14,24 +14,84 @@
     var(--color-logo-primary) 20%,
     transparent
   );
+  --s-mode-border: var(--color-line);
+  --s-mode-chip-bg: color-mix(in srgb, var(--s-accent) 14%, transparent);
   --s-muted: var(--color-ink-2);
   --s-faint: var(--color-ink-3);
   --s-border: var(--color-line);
   --s-hair: var(--color-wash);
 
+  /* Per-mode accent palette (light / dark). */
+  --s-mode-ai: #7c3aed;
+  --s-mode-t3-new: #0284c7;
+  --s-mode-t3-continue: #059669;
+
   /* Card geometry — single source of truth for the visible overlay sizes. The
      native overlay window (overlay.rs) is sized from these: it must be at least
-     the card's max footprint (--ov-work-w for compact, --ov-open-w for Live),
-     since the card is anchored flush to the screen edge in CSS. Keep overlay.rs
-     in sync when these change. */
-  --ov-rest-w: 172px; /* resting compact pill (minimal, recording) -- roomy enough
-                         for the English working label before the grow starts */
+     the card's max footprint (--ov-tagged-w for compact tagged pills,
+     --ov-open-w for Live), since the card is anchored flush to the screen edge
+     in CSS. Keep overlay.rs in sync when these change. */
+  --ov-rest-w: 172px; /* resting compact pill (minimal, classic transcribe) */
   --ov-pill-w: 184px; /* base width / Live pill before it opens or collapses */
-  --ov-work-w: 216px; /* working pill (transcribing / polishing) -- wide enough to
-                         center longer labels; shared by Live (collapsed) + minimal */
+  --ov-tagged-w: 272px; /* resting pill for AI / T3 modes with inline mode tag */
+  --ov-work-w: 224px; /* working pill (transcribing / polishing / sending) */
   --ov-open-w: 392px; /* Live panel, expanded */
   --ov-base-h: 40px; /* control-row height (.sbase) */
   --ov-cap-max-h: 64px; /* max height of the scrolling live-text region */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --s-mode-ai: #a78bfa;
+    --s-mode-t3-new: #38bdf8;
+    --s-mode-t3-continue: #34d399;
+  }
+}
+:root[data-theme="light"] {
+  --s-mode-ai: #7c3aed;
+  --s-mode-t3-new: #0284c7;
+  --s-mode-t3-continue: #059669;
+}
+:root[data-theme="dark"] {
+  --s-mode-ai: #a78bfa;
+  --s-mode-t3-new: #38bdf8;
+  --s-mode-t3-continue: #34d399;
+}
+
+/* Capture mode accent overrides */
+.scard.mode-post_process {
+  --s-accent: var(--s-mode-ai);
+  --s-accent-soft: color-mix(in srgb, var(--s-mode-ai) 22%, transparent);
+  --s-mode-border: color-mix(in srgb, var(--s-mode-ai) 38%, var(--s-border));
+  --s-mode-chip-bg: color-mix(in srgb, var(--s-mode-ai) 13%, transparent);
+}
+.scard.mode-t3_new_thread {
+  --s-accent: var(--s-mode-t3-new);
+  --s-accent-soft: color-mix(in srgb, var(--s-mode-t3-new) 22%, transparent);
+  --s-mode-border: color-mix(
+    in srgb,
+    var(--s-mode-t3-new) 42%,
+    var(--s-border)
+  );
+  --s-mode-chip-bg: color-mix(in srgb, var(--s-mode-t3-new) 13%, transparent);
+}
+.scard.mode-t3_continue_thread {
+  --s-accent: var(--s-mode-t3-continue);
+  --s-accent-soft: color-mix(
+    in srgb,
+    var(--s-mode-t3-continue) 22%,
+    transparent
+  );
+  --s-mode-border: color-mix(
+    in srgb,
+    var(--s-mode-t3-continue) 42%,
+    var(--s-border)
+  );
+  --s-mode-chip-bg: color-mix(
+    in srgb,
+    var(--s-mode-t3-continue) 13%,
+    transparent
+  );
 }
 
 /* No color-mix() in old WebKit; see the fallback in theme.css. */
@@ -40,19 +100,40 @@
     /* Opaque instead of 98%: looks the same. */
     --s-surface: var(--color-background);
     --s-accent-soft: rgba(250, 162, 202, 0.2); /* light logo-primary at 20% */
+    --s-mode-border: var(--color-line);
+    --s-mode-chip-bg: rgba(250, 162, 202, 0.14);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --s-accent-soft: rgba(242, 140, 187, 0.2); /* dark logo-primary at 20% */
+      --s-mode-chip-bg: rgba(242, 140, 187, 0.14);
     }
   }
   :root[data-theme="light"] {
     --s-accent-soft: rgba(250, 162, 202, 0.2);
+    --s-mode-chip-bg: rgba(250, 162, 202, 0.14);
   }
   :root[data-theme="dark"] {
     --s-accent-soft: rgba(242, 140, 187, 0.2);
+    --s-mode-chip-bg: rgba(242, 140, 187, 0.14);
+  }
+  .scard.mode-post_process {
+    --s-accent-soft: rgba(124, 58, 237, 0.22);
+    --s-mode-border: rgba(124, 58, 237, 0.45);
+    --s-mode-chip-bg: rgba(124, 58, 237, 0.14);
+  }
+  .scard.mode-t3_new_thread {
+    --s-accent-soft: rgba(2, 132, 199, 0.22);
+    --s-mode-border: rgba(2, 132, 199, 0.45);
+    --s-mode-chip-bg: rgba(2, 132, 199, 0.14);
+  }
+  .scard.mode-t3_continue_thread {
+    --s-accent-soft: rgba(5, 150, 105, 0.22);
+    --s-mode-border: rgba(5, 150, 105, 0.45);
+    --s-mode-chip-bg: rgba(5, 150, 105, 0.14);
   }
 }
+
 /* ============================================================
    Unified overlay stage — one fixed, transparent container shared by the compact
    pill and the Live panel (both render the same `.scard` base). The card is
@@ -86,63 +167,50 @@
 
 /* Top placement, Live panel: stack the control pill above the text region so the
    card grows downward from its top edge (oldest line under the pill, newest at
-   the bottom) — mirroring the bottom overlay's upward flow. The compact pill has
-   no flowing text, so this only affects the Live panel. The text region keeps the
-   same fade + scroll-pin; older lines dissolve up under the pill. */
+   the bottom) — mirroring the bottom overlay's upward flow. */
 .ov-stage.top .scard {
-  /* column-reverse stacks the control pill above the text region. */
   flex-direction: column-reverse;
   transform-origin: top center;
 }
 .ov-stage.top .stext-cap {
-  /* Mirror of the bottom overlay (top: 12 / bottom: 0): the first line sits flush
-     under the pill and the breathing room moves below the text. The top fade is
-     off at rest — at zero top padding it would dim the resting first line — and
-     switches on (below) only once text overflows. */
   padding-top: 0;
   padding-bottom: 12px;
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* Once live text overflows, fade older lines up under the pill, matching the
-   bottom overlay's top fade. Gated on `.overflowing` so a short resting line
-   (sitting at the very top) is never dimmed. */
 .ov-stage.top .stext-cap.overflowing {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
 }
 .ov-stage.top .stext-cap p {
-  /* Top-anchor short text just under the pill; on overflow the cap still pins to
-     the bottom (newest visible) and older lines fade off the top, same as bottom. */
   margin: 0;
 }
 
 /* Shared base card. Flat: theme surface + hairline border, no shadow or blur. */
 .scard {
   width: var(--ov-pill-w);
-  /* Never wider than the window: an unaccounted content zoom degrades to a
-     narrower card instead of clipping. 2px = our border (no border-box reset). */
   max-width: calc(100vw - 2px);
   border-radius: 24px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  flex: none; /* hold our own width; never let the stage flex shrink the card */
+  flex: none;
   transform-origin: bottom center;
   background: var(--s-surface);
-  border: 1px solid var(--s-border);
-  /* Flat: no drop shadow, no backdrop blur/saturate (was a glassy gradient look). */
-  /* pop-in plays on mount; morph (width/radius) is a transition */
+  border: 1px solid var(--s-mode-border);
   animation: scard-pop 460ms cubic-bezier(0.22, 1, 0.36, 1);
   transition:
     width 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
   will-change: transform, width, opacity;
+}
+.scard.has-mode:not(.open):not(.working):not(.cworking):not(.cnotice) {
+  width: var(--ov-tagged-w);
 }
 @keyframes scard-pop {
   from {
     opacity: 0;
-    /* Scale from the anchored edge (transform-origin) — never translate past it. */
     transform: scale(0.92);
   }
   to {
@@ -166,22 +234,19 @@
   border-radius: 18px;
 }
 
-/* Compact form: two fixed widths so the recording→working change is an animatable
-   width transition (intrinsic max-content can't be transitioned, and every label
-   is short enough to fit the resting pill, so content-sizing produced no visible
-   grow). The resting pill hugs the waveform; the working pill is roomy enough to
-   center the longest label — the .swork-label ellipsis is only a safety net past it.
-   A notice hugs its title instead, so RecordingOverlay.tsx measures that width and
-   sets it inline, which keeps it animatable. */
+/* Compact form */
 .scard.compact {
   animation: none;
   width: var(--ov-rest-w);
+}
+.scard.compact.has-mode:not(.cworking):not(.cnotice) {
+  width: var(--ov-tagged-w);
 }
 .scard.compact.cworking {
   width: var(--ov-work-w);
 }
 
-/* Notice: badge and title, in the pill and the Live panel. */
+/* Notice & T3 confirmation pills */
 .scard.cnotice {
   cursor: pointer;
 }
@@ -190,9 +255,15 @@
 }
 .scard.level-error {
   --notice: var(--color-error);
+  border-color: var(--s-border);
 }
 .scard.level-warning {
   --notice: var(--color-warning);
+  border-color: var(--s-border);
+}
+.scard.csent {
+  --notice: var(--color-moss);
+  border-color: var(--s-mode-border);
 }
 .sbase.snotice {
   grid-template-columns: auto minmax(0, max-content);
@@ -200,7 +271,8 @@
   gap: 7px;
   padding: 0 13px;
 }
-.nglyph {
+.nglyph,
+.ssent-glyph {
   display: block;
   width: 16px;
   height: 16px;
@@ -215,7 +287,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Measures the full title, since the visible one can be cut off. */
 .nlabel.nprobe {
   position: absolute;
   visibility: hidden;
@@ -227,6 +298,70 @@
   font-style: normal;
   font-size: 13px;
   line-height: 1.4;
+}
+
+/* Mode badge inside the resting pill (AI / T3 · New / T3 · Continue) */
+.smode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--s-mode-chip-bg);
+  color: var(--s-accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex: none;
+}
+.smode-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  display: block;
+}
+.smode-text {
+  line-height: 1;
+}
+.smode-screen-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  display: block;
+  opacity: 0.8;
+}
+
+/* Header strip in expanded Live panel for non-default capture modes */
+.smode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--s-accent);
+  border-bottom: 1px solid var(--s-hair);
+}
+.smode-bar-l {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.smode-bar-label {
+  white-space: nowrap;
+  flex: none;
+}
+.smode-bar-thread {
+  font-weight: 400;
+  color: var(--s-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* text region — auto-height open via grid-rows trick; region fades as a whole */
@@ -247,14 +382,12 @@
   min-height: 0;
 }
 .stext-cap {
-  /* Vertical counterpart of the .scard clamp: show fewer lines rather than clip.
-     20px = cap padding (12) + card borders (2) + 6px slack for zoom rounding. */
-  max-height: min(var(--ov-cap-max-h), calc(100vh - var(--ov-base-h) - 20px));
+  max-height: min(var(--ov-cap-max-h), calc(100vh - var(--ov-base-h) - 28px));
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  padding-top: 12px;
+  padding-top: 10px;
   padding-bottom: 0px;
   padding-left: 14px;
   padding-right: 14px;
@@ -265,16 +398,13 @@
   color: var(--color-text);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
-/* Hide the scrollbar (WebKit/Chromium) — scroll-back is signalled by the fade. */
 .stext-cap::-webkit-scrollbar {
   display: none;
 }
 .stext-cap p {
-  /* Bottom-anchor the text when it's shorter than the viewport, avoiding the
-     justify-content:flex-end overflow bug that makes the top unscrollable. */
   margin: auto 0 0;
 }
 .stext-cap .tentative {
@@ -299,24 +429,32 @@
   }
 }
 
-/* base row — dot (left) | waveform (center) | timer + cancel (right).
-   Same structure for pill & panel; the dot stays anchored left in both. */
+/* base row — dot (left) | waveform (center) | timer + cancel (right). */
 .sbase {
   height: var(--ov-base-h);
-  flex: none; /* the control row never squashes; only the text region gives */
+  flex: none;
   padding: 0 10px;
   display: grid;
-  /* Equal side columns (min 22px to hold the cancel button) keep the center item
-     — waveform or label — centered whether the pill is at min width or content-
-     sized. */
   grid-template-columns: minmax(22px, 1fr) auto minmax(22px, 1fr);
   align-items: center;
+}
+.sbase.sbase-tagged {
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+}
+.sbase.sbase-tagged .swave {
+  justify-self: center;
+  padding-right: 0;
 }
 .sbase-l {
   display: flex;
   padding-left: 5px;
   align-items: center;
+  gap: 6px;
   justify-self: start;
+}
+.sbase.sbase-tagged .sbase-l {
+  padding-left: 2px;
 }
 .sbase-r {
   display: flex;
@@ -339,7 +477,6 @@
   opacity: 1;
   animation: sdot-pulse 1.9s infinite;
 }
-/* A quiet neutral dot while the host has not delivered its first sample yet. */
 .sdot.arming {
   background: var(--s-muted);
   opacity: 0.45;
@@ -365,9 +502,7 @@
   opacity: 1;
 }
 
-/* Waveform — reactive only after the first microphone callback. While arming,
-   a muted travelling pulse acknowledges the shortcut without pretending that
-   audio levels are already being received. */
+/* Waveform */
 .swave {
   display: flex;
   align-items: center;
@@ -453,7 +588,7 @@
   transform: scale(0.95);
 }
 
-/* working state (transcribing / polishing) — spinner + label */
+/* working state (transcribing / polishing / sending) — spinner + label */
 .sspinner {
   width: 13px;
   height: 13px;
@@ -472,8 +607,7 @@
   font-size: 12px;
   color: var(--s-muted);
   white-space: nowrap;
-  padding: 0 8px; /* breathing room from the spinner / cancel when content-sized */
-  /* Safety net: ellipsize rather than clip if a label exceeds the max pill width. */
+  padding: 0 8px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

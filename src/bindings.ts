@@ -1291,6 +1291,81 @@ async dismissNotice(source: NoticeSource, code: NoticeCode) : Promise<void> {
  */
 async dismissOverlayNotice() : Promise<void> {
     await TAURI_INVOKE("dismiss_overlay_notice");
+},
+async getT3CodeStatus() : Promise<T3CodeStatus> {
+    return await TAURI_INVOKE("get_t3_code_status");
+},
+async selectT3CodeThread(threadId: string, title: string, link: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_t3_code_thread", { threadId, title, link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearT3CodeLastThread() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_t3_code_last_thread") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openT3CodeApp(link: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_t3_code_app", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeProjectSetting(project: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_project_setting", { project }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeIncludeScreenshotsSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_include_screenshots_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeOpenAfterSendSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_open_after_send_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeCliPathSetting(cliPath: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_cli_path_setting", { cliPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeProviderSetting(provider: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_provider_setting", { provider }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeT3CodeModelSetting(model: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_t3_code_model_setting", { model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1303,6 +1378,7 @@ noticesChanged: NoticesChanged,
 recordingStateEvent: RecordingStateEvent,
 streamPhaseEvent: StreamPhaseEvent,
 streamTextEvent: StreamTextEvent,
+t3CodeThreadUpdatedEvent: T3CodeThreadUpdatedEvent,
 transcriptionCompleteEvent: TranscriptionCompleteEvent,
 transcriptionJob: TranscriptionJob
 }>({
@@ -1311,6 +1387,7 @@ noticesChanged: "notices-changed",
 recordingStateEvent: "recording-state-event",
 streamPhaseEvent: "stream-phase-event",
 streamTextEvent: "stream-text-event",
+t3CodeThreadUpdatedEvent: "t3-code-thread-updated-event",
 transcriptionCompleteEvent: "transcription-complete-event",
 transcriptionJob: "transcription-job"
 })
@@ -1427,7 +1504,44 @@ language_detection_window_secs?: number;
  * not gated on this — that follows model capability. Migrated from the old
  * `overlay_position` (position `none` → style `None`).
  */
-overlay_style?: OverlayStyle }
+overlay_style?: OverlayStyle; 
+/**
+ * Target T3 Code project ID or directory path for new threads.
+ * Empty defaults to `~/.t3/scratch` ("No project").
+ */
+t3_code_project?: string; 
+/**
+ * Capture all active screens when sending voice captures to T3 Code.
+ */
+t3_code_include_screenshots?: boolean; 
+/**
+ * Bring T3 Code to the foreground after sending a capture.
+ */
+t3_code_open_after_send?: boolean; 
+/**
+ * Optional custom path to the `t3` CLI executable. Empty auto-detects.
+ */
+t3_code_cli_path?: string; 
+/**
+ * Optional T3 Code provider override for new threads.
+ */
+t3_code_provider?: string; 
+/**
+ * Optional T3 Code model override for new threads.
+ */
+t3_code_model?: string; 
+/**
+ * Last T3 Code thread created or continued from Handy.
+ */
+t3_code_last_thread_id?: string; 
+/**
+ * Last known title of `t3_code_last_thread_id`.
+ */
+t3_code_last_thread_title?: string; 
+/**
+ * Last known link of `t3_code_last_thread_id`.
+ */
+t3_code_last_thread_link?: string }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AutoUnavailableReason = 
@@ -1626,7 +1740,7 @@ detail: string | null }
 /**
  * The frontend maps each code to its text in `src/lib/notices.ts`.
  */
-export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed"
+export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed" | "T3CodeSendFailed"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Handy can't do its job.
@@ -1803,7 +1917,19 @@ export type StreamTextEvent = { committed: string; tentative: string }
 /**
  * Semantic kind of "working" phase, used to localize the spinner label.
  */
-export type StreamWorkKind = "transcribing" | "polishing"
+export type StreamWorkKind = "transcribing" | "polishing" | "sendingtot3"
+/**
+ * Live connection status & recent threads for the T3 Code settings screen.
+ */
+export type T3CodeStatus = { available: boolean; cli_path: string | null; version: string | null; project_resolved: string; default_scratch_path: string; project_error: string | null; recent_threads: T3CodeThreadInfo[] }
+/**
+ * Summary of a T3 Code thread returned by `t3 thread list --json`.
+ */
+export type T3CodeThreadInfo = { thread_id: string; project_id: string | null; title: string; link: string | null; status: string | null; updated_at: string | null }
+/**
+ * Event emitted whenever Handy updates the tracked last T3 Code thread.
+ */
+export type T3CodeThreadUpdatedEvent = { thread_id: string; title: string; link: string }
 /**
  * UI appearance mode. `System` follows the OS `prefers-color-scheme`; `Light`
  * and `Dark` force one of the two palettes Handy already ships.

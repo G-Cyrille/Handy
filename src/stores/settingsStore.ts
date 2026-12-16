@@ -228,6 +228,17 @@ const settingUpdaters: {
     commands.changeLanguageDetectionSetting(value as LanguageDetectionMode),
   language_detection_window_secs: (value) =>
     commands.changeLanguageDetectionWindowSetting(value as number),
+  t3_code_project: (value) =>
+    commands.changeT3CodeProjectSetting(value as string),
+  t3_code_include_screenshots: (value) =>
+    commands.changeT3CodeIncludeScreenshotsSetting(value as boolean),
+  t3_code_open_after_send: (value) =>
+    commands.changeT3CodeOpenAfterSendSetting(value as boolean),
+  t3_code_cli_path: (value) =>
+    commands.changeT3CodeCliPathSetting(value as string),
+  t3_code_provider: (value) =>
+    commands.changeT3CodeProviderSetting(value as string),
+  t3_code_model: (value) => commands.changeT3CodeModelSetting(value as string),
 };
 
 export const useSettingsStore = create<SettingsStore>()(

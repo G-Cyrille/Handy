@@ -21,11 +21,35 @@ type OverlayState =
   | "streaming"
   | "transcribing"
   | "processing"
+  | "sending_t3"
+  | "sent_t3"
+  | "live_sent_t3"
   | "notice"
   | "live_notice";
 
+type CaptureMode =
+  | "transcribe"
+  | "post_process"
+  | "t3_new_thread"
+  | "t3_continue_thread";
+
+interface OverlayModePayload {
+  mode: CaptureMode;
+  thread_title: string | null;
+  include_screenshots: boolean;
+}
+
+interface OverlaySentPayload {
+  created_new: boolean;
+  thread_title: string | null;
+  screenshot_count: number;
+}
+
 const isNoticeState = (state: OverlayState) =>
   state === "notice" || state === "live_notice";
+
+const isSentState = (state: OverlayState) =>
+  state === "sent_t3" || state === "live_sent_t3";
 
 // Number of reactive bars in the waveform (the simple, smoothed style shared by
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
@@ -43,10 +67,92 @@ const OVERLAY_FADE_MS = 300;
 // 13px padding on each side, the 16px badge and its 7px gap.
 const NOTICE_PILL_CHROME = 49;
 
+const ModeIcon: React.FC<{ mode: CaptureMode }> = ({ mode }) => {
+  if (mode === "post_process") {
+    return (
+      <svg viewBox="0 0 16 16" className="smode-icon" aria-hidden="true">
+        <path
+          d="M8 1.8 L9.45 6.05 L13.7 7.5 L9.45 8.95 L8 13.2 L6.55 8.95 L2.3 7.5 L6.55 6.05 Z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+  if (mode === "t3_new_thread") {
+    return (
+      <svg viewBox="0 0 16 16" className="smode-icon" aria-hidden="true">
+        <path
+          d="M8 3.2 V12.8 M3.2 8 H12.8"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (mode === "t3_continue_thread") {
+    return (
+      <svg viewBox="0 0 16 16" className="smode-icon" aria-hidden="true">
+        <path
+          d="M3.2 10.5 V7.8 C3.2 6.5 4.2 5.5 5.5 5.5 H12.4 M9.6 2.9 L12.6 5.5 L9.6 8.1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return null;
+};
+
+const ScreenBadgeIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" className="smode-screen-icon" aria-hidden="true">
+    <rect
+      x="2"
+      y="3"
+      width="12"
+      height="8.2"
+      rx="1.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+    />
+    <path
+      d="M5.8 13.4 H10.2"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+const SentCheckIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" className="ssent-glyph" aria-hidden="true">
+    <circle cx="8" cy="8" r="6.5" fill="currentColor" opacity="0.16" />
+    <path
+      d="M5.1 8.2 L7.1 10.2 L11.1 5.9"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 const RecordingOverlay: React.FC = () => {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
   const [state, setState] = useState<OverlayState>("recording");
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("transcribe");
+  const [targetThreadTitle, setTargetThreadTitle] = useState<string | null>(
+    null,
+  );
+  const [includeScreenshots, setIncludeScreenshots] = useState(false);
+  const [sentInfo, setSentInfo] = useState<OverlaySentPayload | null>(null);
+
   // `Stream::play()` returning does not mean hardware callbacks are flowing.
   // Stay visually in an arming state until the backend processes the first
   // actual microphone sample chunk.
@@ -80,7 +186,7 @@ const RecordingOverlay: React.FC = () => {
   // while overflowing, so the resting first line stays crisp flush under the pill.
   const [overflowing, setOverflowing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [noticeWidth, setNoticeWidth] = useState<number>();
+  const [bannerWidth, setBannerWidth] = useState<number>();
   const noticeProbeRef = useRef<HTMLSpanElement>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
@@ -94,6 +200,23 @@ const RecordingOverlay: React.FC = () => {
 
   useEffect(() => {
     const setupEventListeners = async () => {
+      const unlistenMode = await listen<OverlayModePayload>(
+        "overlay-mode",
+        (event) => {
+          setCaptureMode(event.payload.mode);
+          setTargetThreadTitle(event.payload.thread_title);
+          setIncludeScreenshots(event.payload.include_screenshots);
+        },
+      );
+
+      const unlistenSent = await listen<OverlaySentPayload>(
+        "overlay-t3-sent",
+        (event) => {
+          clearTimeout(fadeTimerRef.current);
+          setSentInfo(event.payload);
+        },
+      );
+
       const unlistenNotice = await listen<Notice>("overlay-notice", (event) => {
         clearTimeout(fadeTimerRef.current);
         setNotice(event.payload);
@@ -103,6 +226,7 @@ const RecordingOverlay: React.FC = () => {
         const overlayState = event.payload as OverlayState;
         clearTimeout(fadeTimerRef.current);
         if (!isNoticeState(overlayState)) setNotice(null);
+        if (!isSentState(overlayState)) setSentInfo(null);
         // Reset synchronously before settings I/O. A fast microphone can emit
         // recording-ready while the awaits below are in flight; resetting after
         // them would overwrite that event and leave the overlay stuck arming.
@@ -140,11 +264,12 @@ const RecordingOverlay: React.FC = () => {
       const unlistenHide = await listen("hide-overlay", () => {
         setIsVisible(false);
         setCaptureReady(false);
-        // A notice keeps rendering while it fades. Dropping the transcript here
-        // stops a later notice from showing an old session's text.
+        // A notice or confirmation keeps rendering while it fades. Dropping the
+        // transcript here stops a later notice from showing an old session's text.
         clearTimeout(fadeTimerRef.current);
         fadeTimerRef.current = setTimeout(() => {
           setNotice(null);
+          setSentInfo(null);
           setStreamText({ committed: "", tentative: "" });
         }, OVERLAY_FADE_MS);
       });
@@ -204,6 +329,8 @@ const RecordingOverlay: React.FC = () => {
       );
 
       return () => {
+        unlistenMode();
+        unlistenSent();
         unlistenNotice();
         unlistenShow();
         unlistenHide();
@@ -250,20 +377,27 @@ const RecordingOverlay: React.FC = () => {
   }, [session]);
 
   const shownNotice = notice && isNoticeState(state) ? notice : null;
+  const shownSent = sentInfo && isSentState(state) ? sentInfo : null;
   const noticeTitle = shownNotice
     ? t(noticeDisplay(shownNotice.code).title)
     : "";
+  const sentTitle = shownSent
+    ? shownSent.created_new
+      ? t("overlay.sentNewT3")
+      : t("overlay.sentContinueT3")
+    : "";
+  const measuredBannerText = shownNotice ? noticeTitle : sentTitle;
 
-  // CSS can't animate to an intrinsic width, so a notice pill gets a measured one.
+  // CSS can't animate to an intrinsic width, so a notice/sent pill gets a measured one.
   useLayoutEffect(() => {
     const probe = noticeProbeRef.current;
     if (!probe) return;
-    setNoticeWidth(
+    setBannerWidth(
       Math.ceil(probe.getBoundingClientRect().width) + NOTICE_PILL_CHROME,
     );
-  }, [noticeTitle, isVisible]);
+  }, [measuredBannerText, isVisible]);
 
-  if (!isVisible && !shownNotice) return null;
+  if (!isVisible && !shownNotice && !shownSent) return null;
 
   // Re-pin when the user is within ~a line of the bottom; unpin otherwise.
   const handleStreamScroll = () => {
@@ -278,6 +412,26 @@ const RecordingOverlay: React.FC = () => {
   const transcribingLabel = modelLoading
     ? t("overlay.loadingModel")
     : t("overlay.transcribing");
+
+  const isSpecialMode = captureMode !== "transcribe";
+  const modeClass = `mode-${captureMode}`;
+
+  const modeLabel =
+    captureMode === "post_process"
+      ? t("overlay.modes.postProcess")
+      : captureMode === "t3_new_thread"
+        ? t("overlay.modes.t3NewThread")
+        : captureMode === "t3_continue_thread"
+          ? t("overlay.modes.t3ContinueThread")
+          : t("overlay.modes.transcribe");
+
+  const modeChip = isSpecialMode ? (
+    <span className="smode-chip">
+      <ModeIcon mode={captureMode} />
+      <span className="smode-text">{modeLabel}</span>
+      {includeScreenshots && <ScreenBadgeIcon />}
+    </span>
+  ) : null;
 
   // ---- Shared building blocks (one visual language for every overlay form) ----
   const waveform = (
@@ -310,12 +464,18 @@ const RecordingOverlay: React.FC = () => {
     </button>
   );
 
-  // dot (left) | waveform (center) | timer + cancel (right) — same structure for
-  // pill & panel, so the Live morph is a pure width change.
-  const listeningRow = (showTimer: boolean, showCancel: boolean) => (
-    <div className="sbase">
+  // dot + optional mode badge (left) | waveform (center) | timer + cancel (right)
+  const listeningRow = (
+    showTimer: boolean,
+    showCancel: boolean,
+    showInlineModeChip: boolean,
+  ) => (
+    <div
+      className={`sbase ${showInlineModeChip && isSpecialMode ? "sbase-tagged" : ""}`}
+    >
       <div className="sbase-l">
         <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
+        {showInlineModeChip && modeChip}
       </div>
       {waveform}
       <div className="sbase-r">
@@ -325,8 +485,7 @@ const RecordingOverlay: React.FC = () => {
     </div>
   );
 
-  // spinner (left) | label (center) | cancel (right) — same 3-zone grid as the
-  // listening row, so the label is centered.
+  // spinner (left) | label (center) | cancel (right)
   const workingRow = (label: string, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
@@ -343,22 +502,51 @@ const RecordingOverlay: React.FC = () => {
       <span className="nlabel">{noticeTitle}</span>
     </div>
   );
-  const noticeProbe = shownNotice && (
+
+  const sentRow = (
+    <div className="sbase snotice">
+      <SentCheckIcon />
+      <span className="nlabel">{sentTitle}</span>
+    </div>
+  );
+
+  const bannerProbe = (shownNotice || shownSent) && (
     <span ref={noticeProbeRef} className="nlabel nprobe" aria-hidden="true">
-      {noticeTitle}
+      {measuredBannerText}
     </span>
   );
-  const noticeClass = shownNotice ? `cnotice level-${shownNotice.level}` : "";
-  const dismissNotice = shownNotice
-    ? () => commands.dismissOverlayNotice()
-    : undefined;
+
+  const noticeClass = shownNotice
+    ? `cnotice level-${shownNotice.level}`
+    : shownSent
+      ? "cnotice csent"
+      : "";
+
+  const dismissBanner =
+    shownNotice || shownSent
+      ? () => commands.dismissOverlayNotice()
+      : undefined;
+
+  const liveModeBar = isSpecialMode ? (
+    <div className="smode-bar">
+      <div className="smode-bar-l">
+        <ModeIcon mode={captureMode} />
+        <span className="smode-bar-label">{modeLabel}</span>
+        {captureMode === "t3_continue_thread" && targetThreadTitle && (
+          <span className="smode-bar-thread">{targetThreadTitle}</span>
+        )}
+      </div>
+      {includeScreenshots && <ScreenBadgeIcon />}
+    </div>
+  ) : null;
 
   // ---- Live overlay: a pill that sculpts open into a panel ----
   const liveNotice = state === "live_notice" ? shownNotice : null;
-  if (state === "streaming" || liveNotice) {
+  const liveSent = state === "live_sent_t3" ? shownSent : null;
+  if (state === "streaming" || liveNotice || liveSent) {
     const hasText =
       streamText.committed.length > 0 || streamText.tentative.length > 0;
-    const working = !liveNotice && phase === "working";
+    const working = !liveNotice && !liveSent && phase === "working";
     // A notice keeps the transcript; with none, the panel explains the notice.
     const noticeText =
       liveNotice && !hasText
@@ -366,29 +554,46 @@ const RecordingOverlay: React.FC = () => {
         : null;
     // While listening, a slow model load opens the panel with a notice where the
     // text would be, so speech that isn't transcribing yet doesn't look ignored.
-    const loadingNotice = !liveNotice && modelLoadSlow && !working && !hasText;
+    const loadingNotice =
+      !liveNotice && !liveSent && modelLoadSlow && !working && !hasText;
     // Keep the panel open whenever there's text — even while finalizing — so the
     // transcript stays put under a working spinner instead of collapsing and
     // squishing the text mid-stream. Only fall back to the small working pill
     // when there was no text to preserve.
     const open = liveNotice
       ? hasText || !!noticeText
-      : hasText || loadingNotice || (loadNoticeShown && !working);
+      : liveSent
+        ? hasText
+        : hasText || loadingNotice || (loadNoticeShown && !working);
     const collapsed = working && !hasText;
+
+    const liveWorkLabel =
+      workKind === "polishing"
+        ? t("overlay.processing")
+        : workKind === "sendingtot3"
+          ? t("overlay.sendingToT3")
+          : transcribingLabel;
 
     return (
       <div dir={direction} className={`ov-stage ${position}`}>
-        {noticeProbe}
+        {bannerProbe}
         <div
           key={session}
-          className={`scard ${open ? "open" : ""} ${collapsed ? "working" : ""} ${
+          className={`scard ${modeClass} ${isSpecialMode ? "has-mode" : ""} ${
+            open ? "open" : ""
+          } ${collapsed ? "working" : ""} ${
             isVisible ? "" : "leaving"
           } ${noticeClass}`}
-          style={liveNotice && !open ? { width: noticeWidth } : undefined}
-          onClick={dismissNotice}
+          style={
+            (liveNotice || liveSent) && !open
+              ? { width: bannerWidth }
+              : undefined
+          }
+          onClick={dismissBanner}
         >
           <div className="stext">
             <div className="stext-clip">
+              {open && liveModeBar}
               <div
                 className={`stext-cap ${overflowing ? "overflowing" : ""}`}
                 ref={capRef}
@@ -407,7 +612,7 @@ const RecordingOverlay: React.FC = () => {
                   <span className="tentative">{streamText.tentative}</span>
                   {/* Drop the blinking caret once finalizing — it's no longer
                       capturing, and a static spinner conveys the work. */}
-                  {!working && !loadingNotice && !liveNotice && (
+                  {!working && !loadingNotice && !liveNotice && !liveSent && (
                     <span className="scaret" />
                   )}
                 </p>
@@ -416,42 +621,49 @@ const RecordingOverlay: React.FC = () => {
           </div>
           {liveNotice
             ? noticeRow
-            : working
-              ? workingRow(
-                  workKind === "polishing"
-                    ? t("overlay.processing")
-                    : transcribingLabel,
-                  true,
-                )
-              : listeningRow(open, true)}
+            : liveSent
+              ? sentRow
+              : working
+                ? workingRow(liveWorkLabel, true)
+                : listeningRow(open, true, !open)}
         </div>
       </div>
     );
   }
 
   // ---- Minimal overlay: exactly one row at a time — waveform (recording), or a
-  // spinner + label (transcribing / processing). Never both. The pill animates its
-  // width between them; the cancel button is in both rows so it stays put.
-  const working = state === "transcribing" || state === "processing";
+  // spinner + label (transcribing / processing / sending_t3). Never both.
+  const working =
+    state === "transcribing" ||
+    state === "processing" ||
+    state === "sending_t3";
   const workLabel =
-    state === "processing" ? t("overlay.processing") : transcribingLabel;
+    state === "processing"
+      ? t("overlay.processing")
+      : state === "sending_t3"
+        ? t("overlay.sendingToT3")
+        : transcribingLabel;
 
   return (
     <div
       dir={direction}
       className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
     >
-      {noticeProbe}
+      {bannerProbe}
       <div
-        className={`scard compact ${working && isVisible ? "cworking" : ""} ${noticeClass}`}
-        style={shownNotice ? { width: noticeWidth } : undefined}
-        onClick={dismissNotice}
+        className={`scard compact ${modeClass} ${isSpecialMode ? "has-mode" : ""} ${
+          working && isVisible ? "cworking" : ""
+        } ${noticeClass}`}
+        style={shownNotice || shownSent ? { width: bannerWidth } : undefined}
+        onClick={dismissBanner}
       >
         {shownNotice
           ? noticeRow
-          : working
-            ? workingRow(workLabel, true)
-            : listeningRow(false, true)}
+          : shownSent
+            ? sentRow
+            : working
+              ? workingRow(workLabel, true)
+              : listeningRow(false, true, true)}
       </div>
     </div>
   );
