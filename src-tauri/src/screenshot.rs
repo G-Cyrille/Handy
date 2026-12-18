@@ -29,8 +29,20 @@ use std::time::{Duration, Instant};
 pub const MAX_EDGE: u32 = 1600;
 /// JPEG quality used for the encoded screenshot.
 pub const JPEG_QUALITY: u8 = 80;
-/// Polling interval for tracking which monitors the cursor visits during recording.
-const CURSOR_POLL_INTERVAL: Duration = Duration::from_millis(30);
+/// Polling interval (~60 Hz) for tracking cursor movement, clicks, and visited monitors.
+const CURSOR_POLL_INTERVAL: Duration = Duration::from_millis(16);
+/// Minimum squared cursor movement (in logical points) before appending a new trail point.
+const MIN_TRAIL_STEP_SQ: f64 = 4.0;
+/// Upper bound on stored trail points so long dictations keep bounded memory.
+const MAX_TRAIL_POINTS: usize = 10_000;
+/// Upper bound on stored click markers per dictation.
+const MAX_TRAIL_CLICKS: usize = 256;
+
+const TRAIL_HALO_COLOR: Rgba<u8> = Rgba([255, 255, 255, 255]);
+const TRAIL_LINE_COLOR: Rgba<u8> = Rgba([255, 120, 0, 255]);
+const LEFT_CLICK_COLOR: Rgba<u8> = Rgba([255, 70, 0, 255]);
+const RIGHT_CLICK_COLOR: Rgba<u8> = Rgba([145, 65, 255, 255]);
+const OTHER_CLICK_COLOR: Rgba<u8> = Rgba([0, 180, 170, 255]);
 
 /// A display's rectangle in the virtual desktop's logical coordinate space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,13 +131,13 @@ fn record_cursor_position(
 }
 
 /// Filter captured monitors to the ones visited by the cursor, preserving
-/// first-visit order and collapsing a single visited display to `Single`.
-fn select_visited_monitors(
+/// first-visit order, and fall back to the first monitor when none matched.
+fn filter_monitors_in_visit_order(
     monitors: Vec<MonitorCapture>,
     visited: &[usize],
-) -> Option<RawScreenshot> {
+) -> Vec<MonitorCapture> {
     if monitors.is_empty() {
-        return None;
+        return Vec::new();
     }
 
     let mut slots: Vec<Option<MonitorCapture>> = monitors.into_iter().map(Some).collect();
@@ -142,6 +154,15 @@ fn select_visited_monitors(
         }
     }
 
+    selected
+}
+
+#[cfg(test)]
+fn select_visited_monitors(
+    monitors: Vec<MonitorCapture>,
+    visited: &[usize],
+) -> Option<RawScreenshot> {
+    let selected = filter_monitors_in_visit_order(monitors, visited);
     match selected.len() {
         0 => None,
         1 => Some(RawScreenshot::Single(
@@ -252,6 +273,120 @@ fn mark_focused_field(monitor: &mut MonitorCapture, bounds: (f64, f64, f64, f64)
     }
 }
 
+/// Draw the recorded cursor path and click markers onto `monitor`.
+///
+/// Segments crossing monitor boundaries are clipped smoothly at the image edges.
+/// All white outer halos are painted before colored strokes so self-intersections
+/// and corners stay seamless.
+fn mark_cursor_trail(monitor: &mut MonitorCapture, trail: &[(f64, f64)], clicks: &[CursorClick]) {
+    if trail.len() < 2 && clicks.is_empty() {
+        return;
+    }
+    let (width, height) = monitor.image.dimensions();
+    if width == 0 || height == 0 || monitor.logical_width == 0 || monitor.logical_height == 0 {
+        return;
+    }
+    let sx = f64::from(width) / f64::from(monitor.logical_width);
+    let sy = f64::from(height) / f64::from(monitor.logical_height);
+    let scale = sx
+        .max(sy)
+        .max(f64::from(width.max(height)) / f64::from(MAX_EDGE))
+        .max(1.0);
+    let to_pixels = |pos: (f64, f64)| -> (f64, f64) {
+        (
+            (pos.0 - f64::from(monitor.x)) * sx,
+            (pos.1 - f64::from(monitor.y)) * sy,
+        )
+    };
+
+    if trail.len() >= 2 {
+        let pixel_points: Vec<(f64, f64)> = trail.iter().copied().map(to_pixels).collect();
+        let end_point = *pixel_points.last().unwrap();
+        for (line_radius, end_radius, color) in [
+            (2.6 * scale, 4.2 * scale, TRAIL_HALO_COLOR),
+            (1.4 * scale, 2.6 * scale, TRAIL_LINE_COLOR),
+        ] {
+            for window in pixel_points.windows(2) {
+                draw_segment(&mut monitor.image, window[0], window[1], line_radius, color);
+            }
+            draw_segment(&mut monitor.image, end_point, end_point, end_radius, color);
+        }
+    }
+
+    if !clicks.is_empty() {
+        let click_pixels: Vec<((f64, f64), ClickKind)> = clicks
+            .iter()
+            .map(|click| (to_pixels(click.position), click.kind))
+            .collect();
+        // Paint halos first so overlapping clicks never cut through each other's core.
+        for &(center, _) in &click_pixels {
+            draw_ring(
+                &mut monitor.image,
+                center,
+                12.0 * scale,
+                3.0 * scale,
+                TRAIL_HALO_COLOR,
+            );
+            draw_segment(
+                &mut monitor.image,
+                center,
+                center,
+                5.4 * scale,
+                TRAIL_HALO_COLOR,
+            );
+        }
+        for &(center, kind) in &click_pixels {
+            let color = match kind {
+                ClickKind::Left => LEFT_CLICK_COLOR,
+                ClickKind::Right => RIGHT_CLICK_COLOR,
+                ClickKind::Other => OTHER_CLICK_COLOR,
+            };
+            draw_ring(&mut monitor.image, center, 12.0 * scale, 1.8 * scale, color);
+            draw_segment(&mut monitor.image, center, center, 3.8 * scale, color);
+        }
+    }
+}
+
+fn draw_ring(
+    image: &mut RgbaImage,
+    center: (f64, f64),
+    radius: f64,
+    half_thickness: f64,
+    color: Rgba<u8>,
+) {
+    let w = f64::from(image.width());
+    let h = f64::from(image.height());
+    if w == 0.0 || h == 0.0 {
+        return;
+    }
+    let outer = radius + half_thickness;
+    let inner = (radius - half_thickness).max(0.0);
+    let min_xf = center.0 - outer;
+    let max_xf = center.0 + outer;
+    let min_yf = center.1 - outer;
+    let max_yf = center.1 + outer;
+    if max_xf < 0.0 || min_xf >= w || max_yf < 0.0 || min_yf >= h {
+        return;
+    }
+    let min_x = min_xf.floor().max(0.0) as u32;
+    let max_x = max_xf.ceil().min(w - 1.0) as u32;
+    let min_y = min_yf.floor().max(0.0) as u32;
+    let max_y = max_yf.ceil().min(h - 1.0) as u32;
+    let inner_sq = inner * inner;
+    let outer_sq = outer * outer;
+    for y in min_y..=max_y {
+        let dy = f64::from(y) - center.1;
+        let dy_sq = dy * dy;
+        for x in min_x..=max_x {
+            let dx = f64::from(x) - center.0;
+            let dist_sq = dx * dx + dy_sq;
+            if dist_sq >= inner_sq && dist_sq <= outer_sq {
+                image.put_pixel(x, y, color);
+            }
+        }
+    }
+}
+
 fn draw_segment(
     image: &mut RgbaImage,
     start: (f64, f64),
@@ -259,19 +394,51 @@ fn draw_segment(
     radius: f64,
     color: Rgba<u8>,
 ) {
-    let min_x = (start.0.min(end.0) - radius).max(0.0) as u32;
-    let max_x = ((start.0.max(end.0) + radius).ceil() as u32).min(image.width() - 1);
-    let min_y = (start.1.min(end.1) - radius).max(0.0) as u32;
-    let max_y = ((start.1.max(end.1) + radius).ceil() as u32).min(image.height() - 1);
+    let w = f64::from(image.width());
+    let h = f64::from(image.height());
+    if w == 0.0 || h == 0.0 {
+        return;
+    }
+    let seg_min_x = start.0.min(end.0) - radius;
+    let seg_max_x = start.0.max(end.0) + radius;
+    let seg_min_y = start.1.min(end.1) - radius;
+    let seg_max_y = start.1.max(end.1) + radius;
+    if seg_max_x < 0.0 || seg_min_x >= w || seg_max_y < 0.0 || seg_min_y >= h {
+        return;
+    }
+    let min_x = seg_min_x.floor().max(0.0) as u32;
+    let max_x = seg_max_x.ceil().min(w - 1.0) as u32;
+    let min_y = seg_min_y.floor().max(0.0) as u32;
+    let max_y = seg_max_y.ceil().min(h - 1.0) as u32;
     let vx = end.0 - start.0;
     let vy = end.1 - start.1;
     let squared_length = vx * vx + vy * vy;
+    let radius_sq = radius * radius;
+    let narrow_x = vy.abs() > 1e-6;
     for y in min_y..=max_y {
-        for x in min_x..=max_x {
+        let yf = f64::from(y);
+        let (row_min_x, row_max_x) = if narrow_x {
+            let t0 = ((yf - radius - start.1) / vy).clamp(0.0, 1.0);
+            let t1 = ((yf + radius - start.1) / vy).clamp(0.0, 1.0);
+            let x0 = start.0 + t0 * vx;
+            let x1 = start.0 + t1 * vx;
+            let lo = (x0.min(x1) - radius).floor().max(f64::from(min_x)) as u32;
+            let hi = (x0.max(x1) + radius).ceil().min(f64::from(max_x)) as u32;
+            (lo, hi)
+        } else {
+            (min_x, max_x)
+        };
+        let py = yf - start.1;
+        for x in row_min_x..=row_max_x {
             let px = f64::from(x) - start.0;
-            let py = f64::from(y) - start.1;
-            let t = ((px * vx + py * vy) / squared_length).clamp(0.0, 1.0);
-            if (px - t * vx).powi(2) + (py - t * vy).powi(2) <= radius * radius {
+            let t = if squared_length > 1e-9 {
+                ((px * vx + py * vy) / squared_length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dx = px - t * vx;
+            let dy = py - t * vy;
+            if dx * dx + dy * dy <= radius_sq {
                 image.put_pixel(x, y, color);
             }
         }
@@ -537,62 +704,168 @@ fn encode_capture(raw: RawScreenshot) -> Result<CapturedScreenshot, String> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ClickCounts {
+    left: u32,
+    right: u32,
+    other: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClickKind {
+    Left,
+    Right,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CursorClick {
+    position: (f64, f64),
+    kind: ClickKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CursorSample {
+    position: (f64, f64),
+    clicks: ClickCounts,
+}
+
+#[derive(Default)]
+struct CursorTrackState {
+    visited: Vec<usize>,
+    trail: Vec<(f64, f64)>,
+    clicks: Vec<CursorClick>,
+    last_click_counts: Option<ClickCounts>,
+}
+
+struct CursorTrackResult {
+    visited: Vec<usize>,
+    trail: Vec<(f64, f64)>,
+    clicks: Vec<CursorClick>,
+}
+
+impl CursorTrackState {
+    fn record_sample(
+        &mut self,
+        bounds: &[MonitorBounds],
+        sample: CursorSample,
+        record_trail: bool,
+        is_initial: bool,
+    ) {
+        record_cursor_position(bounds, &mut self.visited, sample.position);
+        if !record_trail {
+            return;
+        }
+
+        let mut click_detected = false;
+        if let Some(prev) = self.last_click_counts {
+            if !is_initial {
+                for (changed, kind) in [
+                    (sample.clicks.left != prev.left, ClickKind::Left),
+                    (sample.clicks.right != prev.right, ClickKind::Right),
+                    (sample.clicks.other != prev.other, ClickKind::Other),
+                ] {
+                    if changed && self.clicks.len() < MAX_TRAIL_CLICKS {
+                        self.clicks.push(CursorClick {
+                            position: sample.position,
+                            kind,
+                        });
+                        click_detected = true;
+                    }
+                }
+            }
+        }
+        self.last_click_counts = Some(sample.clicks);
+
+        if self.trail.len() < MAX_TRAIL_POINTS {
+            let should_push = match self.trail.last() {
+                None => true,
+                Some(&(lx, ly)) => {
+                    let dx = sample.position.0 - lx;
+                    let dy = sample.position.1 - ly;
+                    let dist_sq = dx * dx + dy * dy;
+                    dist_sq >= MIN_TRAIL_STEP_SQ || (click_detected && dist_sq > 0.0)
+                }
+            };
+            if should_push {
+                self.trail.push(sample.position);
+            }
+        }
+    }
+}
+
 struct RawCapture {
     raw: RawScreenshot,
-    initial_cursor: Option<(f64, f64)>,
+    initial_sample: Option<CursorSample>,
 }
 
 #[cfg(target_os = "macos")]
-fn current_cursor_position() -> Option<(f64, f64)> {
-    use objc2_core_graphics::CGEvent;
+fn current_cursor_sample() -> Option<CursorSample> {
+    use objc2_core_graphics::{CGEvent, CGEventSource, CGEventSourceStateID, CGEventType};
 
     let event = CGEvent::new(None)?;
     let cursor = CGEvent::location(Some(&event));
-    Some((cursor.x, cursor.y))
+    let state = CGEventSourceStateID::CombinedSessionState;
+    let clicks = ClickCounts {
+        left: CGEventSource::counter_for_event_type(state, CGEventType::LeftMouseDown),
+        right: CGEventSource::counter_for_event_type(state, CGEventType::RightMouseDown),
+        other: CGEventSource::counter_for_event_type(state, CGEventType::OtherMouseDown),
+    };
+    Some(CursorSample {
+        position: (cursor.x, cursor.y),
+        clicks,
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn current_cursor_position() -> Option<(f64, f64)> {
+fn current_cursor_sample() -> Option<CursorSample> {
     None
 }
 
-/// Polls the cursor position during recording to record every visited monitor.
+/// Polls the cursor position and click counters during recording.
 struct CursorTracker {
     stop_signal: Arc<(Mutex<bool>, Condvar)>,
-    visited: Arc<Mutex<Vec<usize>>>,
+    state: Arc<Mutex<CursorTrackState>>,
     bounds: Vec<MonitorBounds>,
+    record_trail: bool,
     handle: Option<JoinHandle<()>>,
 }
 
 impl CursorTracker {
-    fn start(bounds: Vec<MonitorBounds>, initial_cursor: Option<(f64, f64)>) -> Self {
+    fn start(
+        bounds: Vec<MonitorBounds>,
+        initial_sample: Option<CursorSample>,
+        record_trail: bool,
+    ) -> Self {
         Self::start_with_sampler(
             bounds,
-            initial_cursor,
+            initial_sample,
+            record_trail,
             CURSOR_POLL_INTERVAL,
-            current_cursor_position,
+            current_cursor_sample,
         )
     }
 
     fn start_with_sampler<F>(
         bounds: Vec<MonitorBounds>,
-        initial_cursor: Option<(f64, f64)>,
+        initial_sample: Option<CursorSample>,
+        record_trail: bool,
         poll_interval: Duration,
         sampler: F,
     ) -> Self
     where
-        F: Fn() -> Option<(f64, f64)> + Send + 'static,
+        F: Fn() -> Option<CursorSample> + Send + 'static,
     {
-        let mut initial_visited = Vec::new();
-        if let Some(cursor) = initial_cursor {
-            record_cursor_position(&bounds, &mut initial_visited, cursor);
+        let mut initial_state = CursorTrackState::default();
+        if let Some(sample) = initial_sample {
+            initial_state.record_sample(&bounds, sample, record_trail, true);
         }
 
         let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
-        let visited = Arc::new(Mutex::new(initial_visited));
+        let state = Arc::new(Mutex::new(initial_state));
 
         let thread_stop = Arc::clone(&stop_signal);
-        let thread_visited = Arc::clone(&visited);
+        let thread_state = Arc::clone(&state);
         let thread_bounds = bounds.clone();
         let handle = std::thread::Builder::new()
             .name("screenshot-cursor-tracker".into())
@@ -608,10 +881,9 @@ impl CursorTracker {
                         break;
                     }
                     drop(stopped);
-                    if let Some(pos) = sampler() {
-                        let mut visited_guard =
-                            thread_visited.lock().unwrap_or_else(|e| e.into_inner());
-                        record_cursor_position(&thread_bounds, &mut visited_guard, pos);
+                    if let Some(sample) = sampler() {
+                        let mut guard = thread_state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.record_sample(&thread_bounds, sample, record_trail, false);
                     }
                     stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
                 }
@@ -620,8 +892,9 @@ impl CursorTracker {
 
         Self {
             stop_signal,
-            visited,
+            state,
             bounds,
+            record_trail,
             handle,
         }
     }
@@ -633,16 +906,20 @@ impl CursorTracker {
         cvar.notify_all();
     }
 
-    fn finish(mut self, final_cursor: Option<(f64, f64)>) -> Vec<usize> {
+    fn finish(mut self, final_sample: Option<CursorSample>) -> CursorTrackResult {
         self.signal_stop();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
-        let mut visited = self.visited.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cursor) = final_cursor {
-            record_cursor_position(&self.bounds, &mut visited, cursor);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sample) = final_sample {
+            state.record_sample(&self.bounds, sample, self.record_trail, false);
         }
-        visited.clone()
+        CursorTrackResult {
+            visited: std::mem::take(&mut state.visited),
+            trail: std::mem::take(&mut state.trail),
+            clicks: std::mem::take(&mut state.clicks),
+        }
     }
 }
 
@@ -661,6 +938,7 @@ impl Drop for CursorTracker {
 fn capture_screenshot(
     scope: ScreenshotCaptureScope,
     cursor_highlight: bool,
+    cursor_trail: bool,
     focus_highlight: bool,
 ) -> Result<RawCapture, String> {
     use objc2_core_graphics::CGPreflightScreenCaptureAccess;
@@ -672,8 +950,11 @@ fn capture_screenshot(
     let focused_bounds = focus_highlight
         .then(crate::screenshot_focus::focused_text_bounds)
         .flatten();
-    let initial_cursor = current_cursor_position();
-    let cursor_position = initial_cursor.unwrap_or((0.0, 0.0));
+    let initial_sample = current_cursor_sample();
+    let cursor_position = initial_sample.map(|s| s.position).unwrap_or((0.0, 0.0));
+    // When the cursor trail is enabled, draw the enlarged start pointer on top
+    // of the finished trail at stop time rather than underneath it now.
+    let draw_cursor_now = cursor_highlight && !cursor_trail;
     match scope {
         ScreenshotCaptureScope::CurrentMonitor => {
             let monitor =
@@ -682,10 +963,10 @@ fn capture_screenshot(
             let image = monitor
                 .capture_image()
                 .map_err(|err| format!("monitor capture failed: {err}"))?;
-            if !cursor_highlight && focused_bounds.is_none() {
+            if !draw_cursor_now && !cursor_trail && focused_bounds.is_none() {
                 return Ok(RawCapture {
                     raw: RawScreenshot::Single(image),
-                    initial_cursor,
+                    initial_sample,
                 });
             }
             let mut capture = MonitorCapture {
@@ -698,12 +979,17 @@ fn capture_screenshot(
             if let Some(bounds) = focused_bounds {
                 mark_focused_field(&mut capture, bounds);
             }
-            if cursor_highlight {
+            if draw_cursor_now {
                 mark_cursor(&mut capture, cursor_position);
             }
+            let raw = if cursor_trail {
+                RawScreenshot::Multiple(vec![capture])
+            } else {
+                RawScreenshot::Single(capture.image)
+            };
             Ok(RawCapture {
-                raw: RawScreenshot::Single(capture.image),
-                initial_cursor,
+                raw,
+                initial_sample,
             })
         }
         ScreenshotCaptureScope::AllMonitors | ScreenshotCaptureScope::VisitedMonitors => {
@@ -737,7 +1023,7 @@ fn capture_screenshot(
                     if let Some(bounds) = focused_bounds {
                         mark_focused_field(&mut capture, bounds);
                     }
-                    if cursor_highlight {
+                    if draw_cursor_now {
                         mark_cursor(&mut capture, cursor_position);
                     }
                     Ok::<_, String>(capture)
@@ -764,7 +1050,7 @@ fn capture_screenshot(
                 Some(err) => Err(err),
                 None => Ok(RawCapture {
                     raw: RawScreenshot::Multiple(captures),
-                    initial_cursor,
+                    initial_sample,
                 }),
             }
         }
@@ -775,6 +1061,7 @@ fn capture_screenshot(
 fn capture_screenshot(
     _scope: ScreenshotCaptureScope,
     _cursor_highlight: bool,
+    _cursor_trail: bool,
     _focus_highlight: bool,
 ) -> Result<RawCapture, String> {
     Err("screenshot capture is not supported on this platform".to_string())
@@ -815,29 +1102,36 @@ impl PendingScreenshot {
     }
 }
 
+struct DeferredCapture {
+    monitors: Vec<MonitorCapture>,
+    has_all_monitors: bool,
+    filter_to_visited: bool,
+    draw_cursor_trail: bool,
+    cursor_highlight: bool,
+    initial_cursor: Option<(f64, f64)>,
+    tracker: CursorTracker,
+}
+
 enum PendingCapture {
     Encoded {
         pending: PendingScreenshot,
         has_all_monitors: bool,
     },
-    Visited {
-        monitors: Vec<MonitorCapture>,
-        tracker: CursorTracker,
-    },
+    Deferred(DeferredCapture),
 }
 
 /// Per-dictation screenshot state, managed by Tauri.
 ///
 /// `begin_capture` grabs the displays synchronously so it completes before the
-/// overlay shows. Multi-monitor grabs run in parallel. For `CurrentMonitor` and
-/// `AllMonitors`, composition, resizing, and encoding start immediately on a
-/// worker thread. For `VisitedMonitors`, all raw monitors are kept while a
-/// lightweight tracker records every monitor the cursor visits; on stop,
-/// `take_pending` finishes tracking and encodes only the visited displays (or
-/// all of them when the caller requests every captured display). Cancellation
-/// calls `discard`, which stops tracking immediately and drops any unencoded
-/// buffers or encoding handle so nothing from an abandoned dictation reaches
-/// the LLM or the disk.
+/// overlay shows. Multi-monitor grabs run in parallel. When neither
+/// `VisitedMonitors` nor cursor-trail recording is active, composition,
+/// resizing, and encoding start immediately on a worker thread. Otherwise raw
+/// monitors stay buffered while a lightweight tracker records visited displays,
+/// cursor movement, and clicks; on stop, `take_pending` finishes tracking and
+/// runs filtering, trail painting, and encoding on a background thread.
+/// Cancellation calls `discard`, which stops tracking immediately and drops any
+/// unencoded buffers or encoding handle so nothing from an abandoned dictation
+/// reaches the LLM or the disk.
 #[derive(Default)]
 pub struct ScreenshotContext {
     pending: Mutex<Option<PendingCapture>>,
@@ -855,44 +1149,54 @@ impl ScreenshotContext {
         &self,
         scope: ScreenshotCaptureScope,
         cursor_highlight: bool,
+        cursor_trail: bool,
         focus_highlight: bool,
     ) {
         let started = Instant::now();
-        let capture = match capture_screenshot(scope, cursor_highlight, focus_highlight) {
-            Ok(capture) => capture,
-            Err(err) => {
-                warn!("Screenshot context skipped: {err}");
-                self.discard();
-                return;
-            }
-        };
+        let capture =
+            match capture_screenshot(scope, cursor_highlight, cursor_trail, focus_highlight) {
+                Ok(capture) => capture,
+                Err(err) => {
+                    warn!("Screenshot context skipped: {err}");
+                    self.discard();
+                    return;
+                }
+            };
         debug!(
-            "Captured {} raw screenshot image(s) ({scope:?}) in {:?}",
+            "Captured {} raw screenshot image(s) ({scope:?}, cursor_trail={cursor_trail}) in {:?}",
             capture.raw.image_count(),
             started.elapsed()
         );
 
-        let next = match (scope, capture.raw) {
-            (ScreenshotCaptureScope::VisitedMonitors, RawScreenshot::Multiple(monitors))
-                if monitors.len() > 1 =>
+        let has_all_monitors = scope != ScreenshotCaptureScope::CurrentMonitor;
+        let filter_to_visited = scope == ScreenshotCaptureScope::VisitedMonitors;
+        let next = match capture.raw {
+            RawScreenshot::Multiple(monitors)
+                if cursor_trail || (filter_to_visited && monitors.len() > 1) =>
             {
                 let bounds: Vec<MonitorBounds> =
                     monitors.iter().map(MonitorCapture::bounds).collect();
-                let tracker = CursorTracker::start(bounds, capture.initial_cursor);
-                PendingCapture::Visited { monitors, tracker }
+                let tracker = CursorTracker::start(bounds, capture.initial_sample, cursor_trail);
+                PendingCapture::Deferred(DeferredCapture {
+                    monitors,
+                    has_all_monitors,
+                    filter_to_visited,
+                    draw_cursor_trail: cursor_trail,
+                    cursor_highlight,
+                    initial_cursor: capture.initial_sample.map(|s| s.position),
+                    tracker,
+                })
             }
-            (ScreenshotCaptureScope::VisitedMonitors, RawScreenshot::Multiple(mut monitors))
-                if monitors.len() == 1 =>
-            {
+            RawScreenshot::Multiple(mut monitors) if filter_to_visited && monitors.len() == 1 => {
                 let single = RawScreenshot::Single(monitors.remove(0).image);
                 PendingCapture::Encoded {
                     pending: spawn_encode(single),
                     has_all_monitors: true,
                 }
             }
-            (_, raw) => PendingCapture::Encoded {
+            raw => PendingCapture::Encoded {
                 pending: spawn_encode(raw),
-                has_all_monitors: scope != ScreenshotCaptureScope::CurrentMonitor,
+                has_all_monitors,
             },
         };
 
@@ -914,14 +1218,18 @@ impl ScreenshotContext {
                 PendingCapture::Encoded {
                     has_all_monitors: true,
                     ..
-                } | PendingCapture::Visited { .. }
+                } | PendingCapture::Deferred(DeferredCapture {
+                    has_all_monitors: true,
+                    ..
+                })
             )
         )
     }
 
     /// Hand the pending capture (if any) to the caller. The context is empty
-    /// afterwards. For `VisitedMonitors`, tracking stops here and only the
-    /// monitors the cursor visited are encoded.
+    /// afterwards. For `VisitedMonitors` or cursor-trail captures, tracking
+    /// stops here and filtering, trail rendering, and encoding run in the
+    /// background.
     pub fn take_pending(&self) -> Option<PendingScreenshot> {
         self.take_pending_inner(false)
     }
@@ -937,27 +1245,74 @@ impl ScreenshotContext {
         let pending = self.replace_pending(None)?;
         match pending {
             PendingCapture::Encoded { pending, .. } => Some(pending),
-            PendingCapture::Visited { monitors, tracker } => {
-                if include_all_captured {
-                    drop(tracker);
+            PendingCapture::Deferred(deferred) => {
+                let filter_to_visited = deferred.filter_to_visited && !include_all_captured;
+                let total = deferred.monitors.len();
+                let track_result = if filter_to_visited || deferred.draw_cursor_trail {
+                    let final_sample = current_cursor_sample();
+                    let result = deferred.tracker.finish(final_sample);
+                    debug!(
+                        "Finished cursor tracking: visited {}/{} monitor(s), {} trail point(s), {} click(s)",
+                        result.visited.len(),
+                        total,
+                        result.trail.len(),
+                        result.clicks.len()
+                    );
+                    Some(result)
+                } else {
+                    drop(deferred.tracker);
+                    None
+                };
+
+                let processing_started = Instant::now();
+                let handle = std::thread::spawn(move || {
+                    let mut monitors = if filter_to_visited {
+                        let visited = track_result
+                            .as_ref()
+                            .map(|r| r.visited.as_slice())
+                            .unwrap_or(&[]);
+                        filter_monitors_in_visit_order(deferred.monitors, visited)
+                    } else {
+                        deferred.monitors
+                    };
+                    if monitors.is_empty() {
+                        return None;
+                    }
+                    if deferred.draw_cursor_trail {
+                        if let Some(ref result) = track_result {
+                            for monitor in &mut monitors {
+                                mark_cursor_trail(monitor, &result.trail, &result.clicks);
+                            }
+                        }
+                        if deferred.cursor_highlight {
+                            if let Some(cursor) = deferred.initial_cursor {
+                                for monitor in &mut monitors {
+                                    mark_cursor(monitor, cursor);
+                                }
+                            }
+                        }
+                    }
                     let raw = if monitors.len() == 1 {
                         RawScreenshot::Single(monitors.into_iter().next().unwrap().image)
                     } else {
                         RawScreenshot::Multiple(monitors)
                     };
-                    Some(spawn_encode(raw))
-                } else {
-                    let final_cursor = current_cursor_position();
-                    let total = monitors.len();
-                    let visited = tracker.finish(final_cursor);
-                    debug!(
-                        "Visited {} of {} monitor(s) during recording: {:?}",
-                        visited.len(),
-                        total,
-                        visited
-                    );
-                    select_visited_monitors(monitors, &visited).map(spawn_encode)
-                }
+                    match encode_capture(raw) {
+                        Ok(screenshot) => {
+                            debug!(
+                                "Screenshot context composed and encoded to {} bytes in {:?}",
+                                screenshot.jpeg.len(),
+                                processing_started.elapsed()
+                            );
+                            Some(screenshot)
+                        }
+                        Err(err) => {
+                            warn!("Screenshot context dropped: {err}");
+                            None
+                        }
+                    }
+                });
+                Some(PendingScreenshot(handle))
             }
         }
     }
@@ -1374,28 +1729,141 @@ mod tests {
 
         let step = Arc::new(AtomicUsize::new(0));
         let step_clone = Arc::clone(&step);
+        let base_clicks = ClickCounts {
+            left: 10,
+            right: 2,
+            other: 0,
+        };
         let tracker = CursorTracker::start_with_sampler(
             bounds,
-            Some((100.0, 100.0)),
+            Some(CursorSample {
+                position: (100.0, 100.0),
+                clicks: base_clicks,
+            }),
+            true,
             Duration::from_millis(5),
             move || {
                 let n = step_clone.fetch_add(1, Ordering::SeqCst);
                 match n {
-                    0 => Some((1500.0, 500.0)), // monitor 1
-                    _ => Some((200.0, 200.0)),  // back to monitor 0
+                    0 => Some(CursorSample {
+                        position: (1500.0, 500.0), // monitor 1 + left click
+                        clicks: ClickCounts {
+                            left: 11,
+                            right: 2,
+                            other: 0,
+                        },
+                    }),
+                    1 => Some(CursorSample {
+                        position: (1500.5, 500.5), // jitter < 2px, no click -> ignored
+                        clicks: ClickCounts {
+                            left: 11,
+                            right: 2,
+                            other: 0,
+                        },
+                    }),
+                    _ => Some(CursorSample {
+                        position: (200.0, 200.0), // back to monitor 0 + right click
+                        clicks: ClickCounts {
+                            left: 11,
+                            right: 3,
+                            other: 0,
+                        },
+                    }),
                 }
             },
         );
 
-        // Wait until at least two polls have run
+        // Wait until at least three polls have run
         let deadline = Instant::now() + Duration::from_secs(1);
-        while step.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        while step.load(Ordering::SeqCst) < 3 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
 
         // Final cursor lands on monitor 2
-        let visited = tracker.finish(Some((2500.0, 100.0)));
-        assert_eq!(visited, vec![0, 1, 2]);
+        let result = tracker.finish(Some(CursorSample {
+            position: (2500.0, 100.0),
+            clicks: ClickCounts {
+                left: 11,
+                right: 3,
+                other: 0,
+            },
+        }));
+        assert_eq!(result.visited, vec![0, 1, 2]);
+        assert_eq!(
+            result.trail,
+            vec![
+                (100.0, 100.0),
+                (1500.0, 500.0),
+                (200.0, 200.0),
+                (2500.0, 100.0),
+            ]
+        );
+        assert_eq!(
+            result.clicks,
+            vec![
+                CursorClick {
+                    position: (1500.0, 500.0),
+                    kind: ClickKind::Left,
+                },
+                CursorClick {
+                    position: (200.0, 200.0),
+                    kind: ClickKind::Right,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn cursor_trail_draws_segments_and_clicks_on_retina_and_clips_other_monitors() {
+        let mut left = MonitorCapture {
+            x: -800,
+            y: 0,
+            logical_width: 800,
+            logical_height: 600,
+            image: solid_image(1600, 1200),
+        };
+        let mut right = MonitorCapture {
+            x: 0,
+            y: 0,
+            logical_width: 800,
+            logical_height: 600,
+            image: solid_image(1600, 1200),
+        };
+        let original_right = right.image.clone();
+
+        // Stationary cursor with no clicks leaves the image untouched
+        mark_cursor_trail(&mut right, &[(200.0, 200.0)], &[]);
+        assert_eq!(right.image, original_right);
+
+        // Path crossing from left monitor (-200, 300) into right monitor (200, 300),
+        // with a left click on the left monitor and a right click on the right monitor.
+        let trail = vec![(-200.0, 300.0), (200.0, 300.0)];
+        let clicks = vec![
+            CursorClick {
+                position: (-200.0, 300.0),
+                kind: ClickKind::Left,
+            },
+            CursorClick {
+                position: (200.0, 300.0),
+                kind: ClickKind::Right,
+            },
+        ];
+        mark_cursor_trail(&mut left, &trail, &clicks);
+        mark_cursor_trail(&mut right, &trail, &clicks);
+
+        // Midpoint on left monitor: logical (-100, 300) -> pixel (1400, 600) has trail orange
+        assert_eq!(left.image.get_pixel(1400, 600), &TRAIL_LINE_COLOR);
+        // Click center on left monitor: logical (-200, 300) -> pixel (1200, 600) has left-click color
+        assert_eq!(left.image.get_pixel(1200, 600), &LEFT_CLICK_COLOR);
+        // Midpoint on right monitor: logical (100, 300) -> pixel (200, 600) has trail orange
+        assert_eq!(right.image.get_pixel(200, 600), &TRAIL_LINE_COLOR);
+        // Right-click center on right monitor: logical (200, 300) -> pixel (400, 600) has right-click color
+        assert_eq!(right.image.get_pixel(400, 600), &RIGHT_CLICK_COLOR);
+        // Far away pixel untouched
+        assert_eq!(
+            right.image.get_pixel(1200, 1000),
+            original_right.get_pixel(1200, 1000)
+        );
     }
 
     #[test]
@@ -1418,13 +1886,26 @@ mod tests {
             },
         ];
         let bounds = monitors.iter().map(MonitorCapture::bounds).collect();
+        let sample = CursorSample {
+            position: (50.0, 50.0),
+            clicks: ClickCounts::default(),
+        };
         let tracker = CursorTracker::start_with_sampler(
             bounds,
-            Some((50.0, 50.0)),
+            Some(sample),
+            true,
             Duration::from_millis(50),
-            || Some((50.0, 50.0)),
+            move || Some(sample),
         );
-        context.replace_pending(Some(PendingCapture::Visited { monitors, tracker }));
+        context.replace_pending(Some(PendingCapture::Deferred(DeferredCapture {
+            monitors,
+            has_all_monitors: true,
+            filter_to_visited: true,
+            draw_cursor_trail: true,
+            cursor_highlight: false,
+            initial_cursor: Some((50.0, 50.0)),
+            tracker,
+        })));
 
         assert!(context.has_all_monitors_capture());
         // Requesting all captured displays (e.g. after cycling to T3 Code mode) keeps both

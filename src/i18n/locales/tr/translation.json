@@ -658,6 +658,10 @@
             "label": "İmleci büyüt",
             "description": "Yakalama anındaki imleç konumunda daha büyük ve belirgin bir işaretçi gösterir."
           },
+          "cursorTrail": {
+            "label": "İmleç yolunu ve tıklamaları çiz",
+            "description": "Kayıt sırasındaki imleç hareketlerini ve tıklama noktalarını yakalanan ekran görüntüsüne çizer."
+          },
           "focusHighlight": {
             "label": "Etkin alanı çerçevele",
             "description": "Erişilebilirlik konumu sağlarsa yakalama anındaki etkin metin alanını çerçeveler. Yapıştırma hedefi dikte sırasında değişebilir."

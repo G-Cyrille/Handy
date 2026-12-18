@@ -658,6 +658,10 @@
             "label": "Cursor vergroten",
             "description": "Toont een grotere, contrastrijke aanwijzer op de cursorpositie tijdens de opname."
           },
+          "cursorTrail": {
+            "label": "Cursorpad en klikken tekenen",
+            "description": "Tekent de bewegingen en klikposities van je cursor tijdens het opnemen op de schermafbeelding."
+          },
           "focusHighlight": {
             "label": "Actief tekstveld omlijnen",
             "description": "Omlijnt het actieve tekstveld bij de opname als Toegankelijkheid de positie geeft. Het plakdoel kan tijdens het dicteren veranderen."

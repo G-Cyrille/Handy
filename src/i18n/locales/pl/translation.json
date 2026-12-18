@@ -658,6 +658,10 @@
             "label": "Powiększ kursor",
             "description": "Pokazuje większy, kontrastowy wskaźnik w pozycji kursora podczas wykonywania zrzutu."
           },
+          "cursorTrail": {
+            "label": "Rysuj ścieżkę kursora i kliknięcia",
+            "description": "Rysuje na zrzucie ekranu trasę ruchu kursora oraz miejsca kliknięć podczas nagrywania."
+          },
           "focusHighlight": {
             "label": "Obramuj aktywne pole",
             "description": "Obramowuje aktywne pole tekstowe podczas zrzutu, jeśli Dostępność udostępnia jego pozycję. Cel wklejania może się zmienić podczas dyktowania."

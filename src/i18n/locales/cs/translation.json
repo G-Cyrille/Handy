@@ -658,6 +658,10 @@
             "label": "Zvětšit kurzor",
             "description": "Zobrazí větší kontrastní ukazatel na pozici kurzoru při pořízení snímku."
           },
+          "cursorTrail": {
+            "label": "Vykreslit dráhu kurzoru a kliknutí",
+            "description": "Vykreslí na snímek obrazovky dráhu pohybu kurzoru a místa kliknutí během nahrávání."
+          },
           "focusHighlight": {
             "label": "Orámovat aktivní pole",
             "description": "Orámuje aktivní textové pole při snímku, pokud Zpřístupnění poskytne jeho polohu. Cíl vložení se během diktování může změnit."

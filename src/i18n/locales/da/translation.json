@@ -658,6 +658,10 @@
             "label": "Forstør markøren",
             "description": "Viser en større markør med høj kontrast på markørens position ved optagelsen."
           },
+          "cursorTrail": {
+            "label": "Tegn markørspor og klik",
+            "description": "Tegner markørens bevægelser og klik under optagelsen oven på skærmbilledet."
+          },
           "focusHighlight": {
             "label": "Indram aktivt tekstfelt",
             "description": "Indrammer det aktive tekstfelt ved optagelsen, hvis Tilgængelighed angiver positionen. Indsættelsesstedet kan ændres under diktering."

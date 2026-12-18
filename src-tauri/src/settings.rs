@@ -536,6 +536,9 @@ pub struct AppSettings {
     /// Draw an enlarged pointer at the cursor position in screenshot context.
     #[serde(default, alias = "screenshot_cursor_arrow")]
     pub screenshot_cursor_highlight: bool,
+    /// Trace cursor movement and clicks during recording onto screenshot context.
+    #[serde(default)]
+    pub screenshot_cursor_trail: bool,
     /// Outline the focused text input at capture time when Accessibility exposes it.
     #[serde(default)]
     pub screenshot_focus_highlight: bool,
@@ -1143,6 +1146,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_selected_prompt_id: None,
         screenshot_context_enabled: false,
         screenshot_cursor_highlight: false,
+        screenshot_cursor_trail: false,
         screenshot_focus_highlight: false,
         screenshot_capture_scope: ScreenshotCaptureScope::default(),
         mute_while_recording: false,
@@ -1671,6 +1675,7 @@ mod tests {
         assert!(!settings.audio_feedback);
         assert!(settings.filler_word_removal_enabled);
         assert!(!settings.screenshot_cursor_highlight);
+        assert!(!settings.screenshot_cursor_trail);
         assert!(!settings.screenshot_focus_highlight);
         assert_eq!(
             settings.screenshot_capture_scope,
@@ -1804,6 +1809,7 @@ mod tests {
         assert_eq!(settings.sound_theme, SoundTheme::Pop);
         assert!(settings.filler_word_removal_enabled);
         assert!(!settings.screenshot_cursor_highlight);
+        assert!(!settings.screenshot_cursor_trail);
         assert!(!settings.screenshot_focus_highlight);
         assert_eq!(settings.vad_backend, VadBackend::Silero);
         assert!(

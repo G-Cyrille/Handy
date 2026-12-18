@@ -187,6 +187,7 @@ objc2-service-management = "0.3.2"
 xcap = { version = "0.9", default-features = false }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
   "CGEvent",
+  "CGEventSource",
   "CGEventTypes",
   "CGWindow",
 ] }

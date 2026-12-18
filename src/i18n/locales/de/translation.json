@@ -658,6 +658,10 @@
             "label": "Cursor vergrößern",
             "description": "Zeigt einen größeren, kontrastreichen Zeiger an der Cursorposition zum Aufnahmezeitpunkt."
           },
+          "cursorTrail": {
+            "label": "Mauspfad und Klicks zeichnen",
+            "description": "Zeichnet die Mausbewegungen und Klickpositionen während der Aufnahme in den Screenshot ein."
+          },
           "focusHighlight": {
             "label": "Aktives Textfeld umranden",
             "description": "Umrandet das bei der Aufnahme aktive Textfeld, sofern die Bedienungshilfen seine Position liefern. Das Einfügeziel kann sich während des Diktats ändern."

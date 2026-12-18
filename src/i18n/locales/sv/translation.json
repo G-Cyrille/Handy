@@ -658,6 +658,10 @@
             "label": "Förstora markören",
             "description": "Visar en större markör med hög kontrast på markörens position vid skärmbilden."
           },
+          "cursorTrail": {
+            "label": "Rita markörspår och klick",
+            "description": "Ritar ut markörens rörelser och klickpositioner under inspelningen på skärmbilden."
+          },
           "focusHighlight": {
             "label": "Rama in aktivt textfält",
             "description": "Ramar in det aktiva textfältet vid skärmbilden om Hjälpmedel anger positionen. Inklistringsmålet kan ändras under dikteringen."

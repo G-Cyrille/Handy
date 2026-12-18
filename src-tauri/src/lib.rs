@@ -755,6 +755,7 @@ fn command_bindings() -> Builder<tauri::Wry> {
             shortcut::change_append_trailing_space_setting,
             shortcut::change_screenshot_context_enabled_setting,
             shortcut::change_screenshot_cursor_highlight_setting,
+            shortcut::change_screenshot_cursor_trail_setting,
             shortcut::change_screenshot_focus_highlight_setting,
             shortcut::change_screenshot_capture_scope_setting,
             shortcut::change_lazy_stream_close_setting,
