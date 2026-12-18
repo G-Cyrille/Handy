@@ -658,6 +658,10 @@
             "label": "Enlarge cursor",
             "description": "Show a larger, high-contrast pointer at the cursor position when captured."
           },
+          "cursorTrail": {
+            "label": "Draw cursor path & clicks",
+            "description": "Trace your cursor movement and click positions during recording on the captured screenshot."
+          },
           "focusHighlight": {
             "label": "Outline focused text field",
             "description": "Outline the text field focused at capture time, when Accessibility provides its position. The paste destination can change during dictation."

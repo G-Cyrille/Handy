@@ -578,6 +578,14 @@ async changeScreenshotCursorHighlightSetting(enabled: boolean) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async changeScreenshotCursorTrailSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_screenshot_cursor_trail_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeScreenshotFocusHighlightSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_screenshot_focus_highlight_setting", { enabled }) };
@@ -1492,6 +1500,10 @@ screenshot_context_enabled?: boolean;
  * Draw an enlarged pointer at the cursor position in screenshot context.
  */
 screenshot_cursor_highlight?: boolean; 
+/**
+ * Trace cursor movement and clicks during recording onto screenshot context.
+ */
+screenshot_cursor_trail?: boolean; 
 /**
  * Outline the focused text input at capture time when Accessibility exposes it.
  */

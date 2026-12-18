@@ -658,6 +658,10 @@
             "label": "Perbesar kursor",
             "description": "Tampilkan penunjuk yang lebih besar dan kontras pada posisi kursor saat ditangkap."
           },
+          "cursorTrail": {
+            "label": "Gambar jejak kursor & klik",
+            "description": "Menampilkan garis pergerakan kursor dan posisi klik selama perekaman pada tangkapan layar."
+          },
           "focusHighlight": {
             "label": "Bingkai kolom aktif",
             "description": "Bingkai kolom teks aktif saat ditangkap jika Aksesibilitas memberikan posisinya. Tujuan tempel dapat berubah selama dikte."

@@ -32,6 +32,7 @@ impl MeetingManager {
                     },
                     false,
                     false,
+                    false,
                 );
                 let image = context
                     .take_pending()

@@ -658,6 +658,10 @@
             "label": "Ampliar o cursor",
             "description": "Mostra um ponteiro maior e contrastante na posição do cursor no momento da captura."
           },
+          "cursorTrail": {
+            "label": "Traçar caminho do cursor e cliques",
+            "description": "Desenha na captura de tela o trajeto do cursor e os locais clicados durante a gravação."
+          },
           "focusHighlight": {
             "label": "Contornar o campo ativo",
             "description": "Contorna o campo de texto ativo na captura, se a Acessibilidade fornecer a posição. O destino da colagem pode mudar durante o ditado."

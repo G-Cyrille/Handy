@@ -658,6 +658,10 @@
             "label": "Phóng to con trỏ",
             "description": "Hiển thị con trỏ lớn, tương phản cao tại vị trí con trỏ khi chụp."
           },
+          "cursorTrail": {
+            "label": "Vẽ đường di chuyển con trỏ & lượt nhấp",
+            "description": "Vẽ lại đường di chuyển của con trỏ và vị trí nhấp chuột trong lúc ghi âm lên ảnh chụp màn hình."
+          },
           "focusHighlight": {
             "label": "Viền ô nhập đang chọn",
             "description": "Viền ô văn bản đang chọn lúc chụp nếu Trợ năng cung cấp vị trí. Đích dán có thể thay đổi trong khi đọc chính tả."

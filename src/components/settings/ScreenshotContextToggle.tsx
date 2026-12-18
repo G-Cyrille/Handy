@@ -137,6 +137,23 @@ export const ScreenshotContextToggle: React.FC<ScreenshotContextToggleProps> =
         )}
         {enabled && (
           <ToggleSwitch
+            checked={getSetting("screenshot_cursor_trail") ?? false}
+            onChange={(value) =>
+              updateSetting("screenshot_cursor_trail", value)
+            }
+            isUpdating={isUpdating("screenshot_cursor_trail")}
+            label={t(
+              "settings.postProcessing.context.screenshot.cursorTrail.label",
+            )}
+            description={t(
+              "settings.postProcessing.context.screenshot.cursorTrail.description",
+            )}
+            descriptionMode="tooltip"
+            grouped={grouped}
+          />
+        )}
+        {enabled && (
+          <ToggleSwitch
             checked={getSetting("screenshot_focus_highlight") ?? false}
             onChange={(value) =>
               updateSetting("screenshot_focus_highlight", value)

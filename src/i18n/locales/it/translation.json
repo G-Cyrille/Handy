@@ -658,6 +658,10 @@
             "label": "Ingrandisci il cursore",
             "description": "Mostra un puntatore più grande e contrastato nella posizione del cursore al momento della cattura."
           },
+          "cursorTrail": {
+            "label": "Traccia percorso del cursore e clic",
+            "description": "Disegna sullo screenshot il percorso del cursore e i punti in cui fai clic durante la registrazione."
+          },
           "focusHighlight": {
             "label": "Evidenzia il campo attivo",
             "description": "Contorna il campo di testo attivo alla cattura, se Accessibilità ne fornisce la posizione. La destinazione può cambiare durante la dettatura."

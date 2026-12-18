@@ -1424,6 +1424,15 @@ pub fn change_screenshot_cursor_highlight_setting(
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_screenshot_cursor_trail_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    settings.screenshot_cursor_trail = enabled;
+    settings::write_settings(&app, settings);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_screenshot_focus_highlight_setting(
     app: AppHandle,
     enabled: bool,

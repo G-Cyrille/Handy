@@ -658,6 +658,10 @@
             "label": "Amplia el cursor",
             "description": "Mostra un punter més gran i contrastat a la posició del cursor en capturar."
           },
+          "cursorTrail": {
+            "label": "Traçar el cursor i els clics",
+            "description": "Dibuixa el recorregut del cursor i els clics fets durant la gravació sobre la captura de pantalla."
+          },
           "focusHighlight": {
             "label": "Emmarca el camp actiu",
             "description": "Emmarca el camp de text actiu en capturar si Accessibilitat en proporciona la posició. La destinació d’enganxat pot canviar durant el dictat."

@@ -172,6 +172,8 @@ const settingUpdaters: {
     commands.changeScreenshotFocusHighlightSetting(value as boolean),
   screenshot_cursor_highlight: (value) =>
     commands.changeScreenshotCursorHighlightSetting(value as boolean),
+  screenshot_cursor_trail: (value) =>
+    commands.changeScreenshotCursorTrailSetting(value as boolean),
   screenshot_context_enabled: (value) =>
     commands.changeScreenshotContextEnabledSetting(value as boolean),
   screenshot_capture_scope: (value) =>

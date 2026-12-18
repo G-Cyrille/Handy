@@ -658,6 +658,10 @@
             "label": "Ampliar el cursor",
             "description": "Muestra un puntero más grande y contrastado en la posición del cursor al capturar."
           },
+          "cursorTrail": {
+            "label": "Trazar recorrido del cursor y clics",
+            "description": "Dibuja el recorrido del cursor y los clics realizados durante la grabación sobre la captura de pantalla."
+          },
           "focusHighlight": {
             "label": "Enmarcar el campo activo",
             "description": "Enmarca el campo de texto activo al capturar si Accesibilidad indica su posición. El destino del pegado puede cambiar durante el dictado."

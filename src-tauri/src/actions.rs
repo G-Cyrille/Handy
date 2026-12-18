@@ -222,6 +222,7 @@ pub fn cycle_active_capture_mode(app: AppHandle) -> Result<OverlayCaptureMode, S
         app.state::<ScreenshotContext>().begin_capture(
             ScreenshotCaptureScope::AllMonitors,
             settings.screenshot_cursor_highlight,
+            settings.screenshot_cursor_trail,
             settings.screenshot_focus_highlight,
         );
     }
@@ -834,6 +835,7 @@ impl ShortcutAction for TranscribeAction {
             app.state::<ScreenshotContext>().begin_capture(
                 scope,
                 settings.screenshot_cursor_highlight,
+                settings.screenshot_cursor_trail,
                 settings.screenshot_focus_highlight,
             );
         }
