@@ -429,20 +429,27 @@ impl TrailMask {
             return;
         }
         let width = self.width as usize;
+        let pixels = image.as_mut();
         for y in self.dirty_min_y..=self.dirty_max_y {
             let row = (y as usize) * width;
             for x in self.dirty_min_x..=self.dirty_max_x {
-                let layer = self.layers[row + (x as usize)];
+                let idx = row + (x as usize);
+                let layer = self.layers[idx];
                 let Some((rgb, alpha)) = trail_layer_style(layer) else {
                     continue;
                 };
-                let dst = image.get_pixel_mut(x, y);
+                let offset = idx * 4;
                 let inv = 255 - u16::from(alpha);
                 let a = u16::from(alpha);
-                dst[0] = ((u16::from(rgb[0]) * a + u16::from(dst[0]) * inv + 127) / 255) as u8;
-                dst[1] = ((u16::from(rgb[1]) * a + u16::from(dst[1]) * inv + 127) / 255) as u8;
-                dst[2] = ((u16::from(rgb[2]) * a + u16::from(dst[2]) * inv + 127) / 255) as u8;
-                dst[3] = 255;
+                pixels[offset] =
+                    ((u16::from(rgb[0]) * a + u16::from(pixels[offset]) * inv + 127) / 255) as u8;
+                pixels[offset + 1] =
+                    ((u16::from(rgb[1]) * a + u16::from(pixels[offset + 1]) * inv + 127) / 255)
+                        as u8;
+                pixels[offset + 2] =
+                    ((u16::from(rgb[2]) * a + u16::from(pixels[offset + 2]) * inv + 127) / 255)
+                        as u8;
+                pixels[offset + 3] = 255;
             }
         }
     }
@@ -470,11 +477,12 @@ fn rasterize_dashed_polyline(
     gap_len: f64,
     layer: u8,
 ) {
-    if points.len() < 2 {
+    if points.len() < 2 || dash_len <= 0.0 || gap_len <= 0.0 {
         return;
     }
-    let pattern_len = dash_len + gap_len;
-    let mut dist_along_path = 0.0;
+    let mut in_dash = true;
+    let mut phase_remaining = dash_len;
+
     for window in points.windows(2) {
         let a = window[0];
         let b = window[1];
@@ -484,22 +492,33 @@ fn rasterize_dashed_polyline(
         if seg_len < 1e-6 {
             continue;
         }
-        let mut offset = 0.0;
-        while offset < seg_len {
-            let phase = (dist_along_path + offset) % pattern_len;
-            if phase < dash_len {
-                let step = (dash_len - phase).min(seg_len - offset);
-                let t0 = offset / seg_len;
-                let t1 = (offset + step) / seg_len;
-                let p0 = (a.0 + dx * t0, a.1 + dy * t0);
-                let p1 = (a.0 + dx * t1, a.1 + dy * t1);
-                mask.draw_segment(p0, p1, radius, layer);
-                offset += step;
+        let mut walked = 0.0;
+        while walked < seg_len {
+            let seg_remaining = seg_len - walked;
+            if phase_remaining <= seg_remaining {
+                let next_walked = walked + phase_remaining;
+                if in_dash {
+                    let t0 = walked / seg_len;
+                    let t1 = next_walked / seg_len;
+                    mask.draw_segment(
+                        (a.0 + dx * t0, a.1 + dy * t0),
+                        (a.0 + dx * t1, a.1 + dy * t1),
+                        radius,
+                        layer,
+                    );
+                }
+                walked = next_walked;
+                in_dash = !in_dash;
+                phase_remaining = if in_dash { dash_len } else { gap_len };
             } else {
-                offset += (pattern_len - phase).min(seg_len - offset);
+                if in_dash {
+                    let t0 = walked / seg_len;
+                    mask.draw_segment((a.0 + dx * t0, a.1 + dy * t0), b, radius, layer);
+                }
+                phase_remaining -= seg_remaining;
+                break;
             }
         }
-        dist_along_path += seg_len;
     }
 }
 
@@ -838,11 +857,32 @@ fn compose_monitors(monitors: &[MonitorCapture]) -> Result<RgbaImage, String> {
             / i64::from(virtual_height)) as u32;
         let width = right.saturating_sub(left).max(1);
         let height = bottom.saturating_sub(top).max(1);
-        let normalized = resize(&monitor.image, width, height, FilterType::Triangle);
-        replace(&mut canvas, &normalized, i64::from(left), i64::from(top));
+        if monitor.image.dimensions() == (width, height) {
+            replace(&mut canvas, &monitor.image, i64::from(left), i64::from(top));
+        } else {
+            let normalized = resize(&monitor.image, width, height, FilterType::Triangle);
+            replace(&mut canvas, &normalized, i64::from(left), i64::from(top));
+        }
     }
 
     Ok(canvas)
+}
+
+/// Downscale a captured monitor image to `MAX_EDGE` ahead of stop time so
+/// trail painting, panorama composition, and JPEG encoding run on compact
+/// buffers instead of full Retina framebuffers.
+fn downscale_monitor_to_max_edge(mut monitor: MonitorCapture) -> MonitorCapture {
+    let (width, height) = monitor.image.dimensions();
+    let (target_width, target_height) = fitted_dimensions(width, height, MAX_EDGE);
+    if (target_width, target_height) != (width, height) {
+        monitor.image = resize(
+            &monitor.image,
+            target_width,
+            target_height,
+            FilterType::Triangle,
+        );
+    }
+    monitor
 }
 
 enum RawScreenshot {
@@ -866,12 +906,26 @@ fn encode_capture(raw: RawScreenshot) -> Result<CapturedScreenshot, String> {
             let monitor_count = u32::try_from(monitors.len()).unwrap_or(u32::MAX);
             let panorama_max_edge = MAX_EDGE.saturating_mul(monitor_count);
             let panorama = compose_monitors(&monitors)?;
-            let jpeg = encode_jpeg(panorama, panorama_max_edge)?;
-            let llm_jpegs = monitors
-                .into_iter()
-                .map(|monitor| encode_jpeg(monitor.image, MAX_EDGE))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(CapturedScreenshot { jpeg, llm_jpegs })
+
+            std::thread::scope(|scope| {
+                let panorama_handle = scope.spawn(|| encode_jpeg(panorama, panorama_max_edge));
+                let monitor_handles: Vec<_> = monitors
+                    .into_iter()
+                    .map(|monitor| scope.spawn(move || encode_jpeg(monitor.image, MAX_EDGE)))
+                    .collect();
+
+                let jpeg = panorama_handle
+                    .join()
+                    .map_err(|_| "panorama encoding thread panicked".to_string())??;
+                let mut llm_jpegs = Vec::with_capacity(monitor_handles.len());
+                for handle in monitor_handles {
+                    let encoded = handle
+                        .join()
+                        .map_err(|_| "monitor encoding thread panicked".to_string())??;
+                    llm_jpegs.push(encoded);
+                }
+                Ok(CapturedScreenshot { jpeg, llm_jpegs })
+            })
         }
     }
 }
@@ -1275,7 +1329,9 @@ impl PendingScreenshot {
 }
 
 struct DeferredCapture {
-    monitors: Vec<MonitorCapture>,
+    /// Pre-downscaled monitors running in parallel while the user speaks so
+    /// stop-time trail painting and JPEG encoding work on 1600px buffers.
+    monitors: Vec<JoinHandle<MonitorCapture>>,
     has_all_monitors: bool,
     filter_to_visited: bool,
     draw_cursor_trail: bool,
@@ -1349,8 +1405,14 @@ impl ScreenshotContext {
                 let bounds: Vec<MonitorBounds> =
                     monitors.iter().map(MonitorCapture::bounds).collect();
                 let tracker = CursorTracker::start(bounds, capture.initial_sample, cursor_trail);
+                let prescaled: Vec<JoinHandle<MonitorCapture>> = monitors
+                    .into_iter()
+                    .map(|monitor| {
+                        std::thread::spawn(move || downscale_monitor_to_max_edge(monitor))
+                    })
+                    .collect();
                 PendingCapture::Deferred(DeferredCapture {
-                    monitors,
+                    monitors: prescaled,
                     has_all_monitors,
                     filter_to_visited,
                     draw_cursor_trail: cursor_trail,
@@ -1438,14 +1500,25 @@ impl ScreenshotContext {
 
                 let processing_started = Instant::now();
                 let handle = std::thread::spawn(move || {
+                    let ready_monitors: Vec<MonitorCapture> = deferred
+                        .monitors
+                        .into_iter()
+                        .filter_map(|handle| match handle.join() {
+                            Ok(monitor) => Some(monitor),
+                            Err(_) => {
+                                error!("Screenshot pre-downscale thread panicked");
+                                None
+                            }
+                        })
+                        .collect();
                     let mut monitors = if filter_to_visited {
                         let visited = track_result
                             .as_ref()
                             .map(|r| r.visited.as_slice())
                             .unwrap_or(&[]);
-                        filter_monitors_in_visit_order(deferred.monitors, visited)
+                        filter_monitors_in_visit_order(ready_monitors, visited)
                     } else {
-                        deferred.monitors
+                        ready_monitors
                     };
                     if monitors.is_empty() {
                         return None;
@@ -2091,8 +2164,12 @@ mod tests {
             Duration::from_millis(50),
             move || Some(sample),
         );
+        let prescaled = monitors
+            .into_iter()
+            .map(|monitor| std::thread::spawn(move || monitor))
+            .collect();
         context.replace_pending(Some(PendingCapture::Deferred(DeferredCapture {
-            monitors,
+            monitors: prescaled,
             has_all_monitors: true,
             filter_to_visited: true,
             draw_cursor_trail: true,
@@ -2106,5 +2183,26 @@ mod tests {
         let pending = context.take_pending_all().expect("pending capture");
         let screenshot = pending.wait().expect("encoded screenshot");
         assert_eq!(screenshot.llm_jpegs().len(), 2);
+    }
+
+    #[test]
+    fn dashed_polyline_always_terminates_across_long_multi_screen_paths() {
+        let mut mask = TrailMask::new(1600, 900);
+        // Simulate a long rapid mouse sweep (> 50,000 px total length) with
+        // non-integer coordinates that previously triggered floating-point ULP stalls.
+        let mut points = Vec::with_capacity(2000);
+        for i in 0..2000 {
+            let x = ((i * 73) % 3840) as f64 + 0.137 * f64::from(i % 17);
+            let y = ((i * 41) % 2160) as f64 + 0.293 * f64::from(i % 13);
+            points.push((x, y));
+        }
+        let started = Instant::now();
+        rasterize_dashed_polyline(&mut mask, &points, 0.85, 7.5, 6.5, LAYER_TRAIL);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "dashed polyline took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(mask.has_dirty);
     }
 }
