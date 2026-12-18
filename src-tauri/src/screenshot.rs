@@ -44,14 +44,11 @@ const RIGHT_CLICK_COLOR: [u8; 3] = [155, 75, 255];
 const OTHER_CLICK_COLOR: [u8; 3] = [0, 185, 175];
 
 const LAYER_NONE: u8 = 0;
-const LAYER_LEFT_RIPPLE: u8 = 1;
-const LAYER_RIGHT_RIPPLE: u8 = 2;
-const LAYER_OTHER_RIPPLE: u8 = 3;
-const LAYER_TRAIL: u8 = 4;
-const LAYER_END_DOT: u8 = 5;
-const LAYER_LEFT_RING: u8 = 6;
-const LAYER_RIGHT_RING: u8 = 7;
-const LAYER_OTHER_RING: u8 = 8;
+const LAYER_TRAIL: u8 = 1;
+const LAYER_END_DOT: u8 = 2;
+const LAYER_LEFT_RING: u8 = 3;
+const LAYER_RIGHT_RING: u8 = 4;
+const LAYER_OTHER_RING: u8 = 5;
 
 /// A display's rectangle in the virtual desktop's logical coordinate space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -457,14 +454,11 @@ impl TrailMask {
 
 fn trail_layer_style(layer: u8) -> Option<([u8; 3], u8)> {
     match layer {
-        LAYER_LEFT_RIPPLE => Some((LEFT_CLICK_COLOR, 92)), // ~36%
-        LAYER_RIGHT_RIPPLE => Some((RIGHT_CLICK_COLOR, 92)),
-        LAYER_OTHER_RIPPLE => Some((OTHER_CLICK_COLOR, 92)),
-        LAYER_TRAIL => Some((TRAIL_LINE_COLOR, 158)), // ~62%
-        LAYER_END_DOT => Some((TRAIL_LINE_COLOR, 184)), // ~72%
-        LAYER_LEFT_RING => Some((LEFT_CLICK_COLOR, 209)), // ~82%
-        LAYER_RIGHT_RING => Some((RIGHT_CLICK_COLOR, 209)),
-        LAYER_OTHER_RING => Some((OTHER_CLICK_COLOR, 209)),
+        LAYER_TRAIL => Some((TRAIL_LINE_COLOR, 115)),   // ~45%
+        LAYER_END_DOT => Some((TRAIL_LINE_COLOR, 135)), // ~53%
+        LAYER_LEFT_RING => Some((LEFT_CLICK_COLOR, 155)), // ~61%
+        LAYER_RIGHT_RING => Some((RIGHT_CLICK_COLOR, 155)),
+        LAYER_OTHER_RING => Some((OTHER_CLICK_COLOR, 155)),
         _ => None,
     }
 }
@@ -555,24 +549,23 @@ fn mark_cursor_trail(monitor: &mut MonitorCapture, trail: &[(f64, f64)], clicks:
         rasterize_dashed_polyline(
             &mut mask,
             &pixel_points,
-            0.85 * scale,
-            7.5 * scale,
+            0.75 * scale,
             6.5 * scale,
+            7.5 * scale,
             LAYER_TRAIL,
         );
         let end_point = *pixel_points.last().unwrap();
-        mask.draw_segment(end_point, end_point, 2.2 * scale, LAYER_END_DOT);
+        mask.draw_segment(end_point, end_point, 1.8 * scale, LAYER_END_DOT);
     }
 
     for click in clicks {
         let center = to_pixels(click.position);
-        let (ripple_layer, ring_layer) = match click.kind {
-            ClickKind::Left => (LAYER_LEFT_RIPPLE, LAYER_LEFT_RING),
-            ClickKind::Right => (LAYER_RIGHT_RIPPLE, LAYER_RIGHT_RING),
-            ClickKind::Other => (LAYER_OTHER_RIPPLE, LAYER_OTHER_RING),
+        let ring_layer = match click.kind {
+            ClickKind::Left => LAYER_LEFT_RING,
+            ClickKind::Right => LAYER_RIGHT_RING,
+            ClickKind::Other => LAYER_OTHER_RING,
         };
-        mask.draw_ring(center, 14.0 * scale, 0.65 * scale, ripple_layer);
-        mask.draw_ring(center, 9.0 * scale, 1.0 * scale, ring_layer);
+        mask.draw_ring(center, 5.5 * scale, 0.8 * scale, ring_layer);
     }
 
     mask.blend_onto(&mut monitor.image);
@@ -2115,14 +2108,14 @@ mod tests {
         // Right-click at (200, 100) -> pixel (400, 200), scale = 2.0:
         // Hollow center stays completely untouched so text underneath stays legible.
         assert_eq!(right.image.get_pixel(400, 200), &bg);
-        // Inner ring at radius 9 * scale = 18 px -> pixel (418, 200) is blended with violet.
-        let ring_pixel = *right.image.get_pixel(418, 200);
+        // Compact hollow ring at radius 5.5 * scale = 11 px -> pixel (411, 200) is blended with violet.
+        let ring_pixel = *right.image.get_pixel(411, 200);
         assert_ne!(ring_pixel, bg);
         assert!(ring_pixel[0] > bg[0] && ring_pixel[2] > bg[2]);
 
         // Left monitor also receives its half of the cross-monitor trail and left-click ring.
-        // Click at (-200, 300) -> pixel (1200, 600), ring at y = 600 - 18 = 582.
-        let left_ring = *left.image.get_pixel(1200, 582);
+        // Click at (-200, 300) -> pixel (1200, 600), ring at y = 600 - 11 = 589.
+        let left_ring = *left.image.get_pixel(1200, 589);
         assert_ne!(left_ring, bg);
         assert!(left_ring[0] > bg[0]);
 
