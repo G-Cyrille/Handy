@@ -647,9 +647,10 @@
           "permissionMissing": "Zezwól Handy w Ustawieniach systemowych › Prywatność i ochrona › Nagrywanie ekranu, a następnie uruchom Handy ponownie.",
           "scope": {
             "label": "Ekrany do przechwycenia",
-            "description": "Przechwytuje monitor pod kursorem lub łączy wszystkie aktywne monitory w jeden obraz.",
+            "description": "Wysyła ekran początkowy, każdy monitor odwiedzony przez kursor podczas nagrywania lub wszystkie aktywne monitory.",
             "options": {
               "currentMonitor": "Bieżący monitor",
+              "visitedMonitors": "Odwiedzone monitory",
               "allMonitors": "Wszystkie monitory"
             }
           },

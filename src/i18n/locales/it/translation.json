@@ -647,9 +647,10 @@
           "permissionMissing": "Consenti Handy in Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo, poi riavvia Handy.",
           "scope": {
             "label": "Schermi da acquisire",
-            "description": "Acquisisce il monitor sotto il cursore o combina tutti i monitor attivi in un'unica immagine.",
+            "description": "Invia il monitor iniziale, ogni monitor visitato dal cursore durante la registrazione o tutti i monitor attivi.",
             "options": {
               "currentMonitor": "Monitor attuale",
+              "visitedMonitors": "Monitor visitati",
               "allMonitors": "Tutti i monitor"
             }
           },

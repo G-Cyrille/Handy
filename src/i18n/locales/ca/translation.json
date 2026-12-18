@@ -647,9 +647,10 @@
           "permissionMissing": "Permet Handy a Configuració del Sistema › Privadesa i seguretat › Enregistrament de pantalla i després reinicia Handy.",
           "scope": {
             "label": "Pantalles per capturar",
-            "description": "Captura el monitor sota el cursor o combina tots els monitors actius en una sola imatge.",
+            "description": "Envia el monitor inicial, cada monitor que visiti el cursor durant la gravació o tots els monitors actius.",
             "options": {
               "currentMonitor": "Monitor actual",
+              "visitedMonitors": "Monitors visitats",
               "allMonitors": "Tots els monitors"
             }
           },

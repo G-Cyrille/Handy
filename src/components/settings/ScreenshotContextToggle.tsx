@@ -36,6 +36,12 @@ export const ScreenshotContextToggle: React.FC<ScreenshotContextToggleProps> =
           ),
         },
         {
+          value: "visited_monitors",
+          label: t(
+            "settings.postProcessing.context.screenshot.scope.options.visitedMonitors",
+          ),
+        },
+        {
           value: "all_monitors",
           label: t(
             "settings.postProcessing.context.screenshot.scope.options.allMonitors",

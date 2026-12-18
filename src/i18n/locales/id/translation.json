@@ -647,9 +647,10 @@
           "permissionMissing": "Izinkan Handy di Pengaturan Sistem › Privasi & Keamanan › Perekaman Layar, lalu mulai ulang Handy.",
           "scope": {
             "label": "Layar yang ditangkap",
-            "description": "Menangkap monitor di bawah kursor atau menggabungkan semua monitor aktif menjadi satu gambar.",
+            "description": "Kirim monitor awal, setiap monitor yang dikunjungi kursor selama perekaman, atau semua monitor aktif.",
             "options": {
               "currentMonitor": "Monitor saat ini",
+              "visitedMonitors": "Monitor yang dikunjungi",
               "allMonitors": "Semua monitor"
             }
           },

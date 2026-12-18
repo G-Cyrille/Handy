@@ -647,9 +647,10 @@
           "permissionMissing": "Erlaube Handy unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirmaufnahme und starte Handy anschließend neu.",
           "scope": {
             "label": "Aufzunehmende Bildschirme",
-            "description": "Nimmt den Bildschirm unter dem Cursor auf oder fügt alle aktiven Bildschirme zu einem Bild zusammen.",
+            "description": "Sendet den Startbildschirm, jeden Bildschirm, den der Cursor während der Aufnahme besucht, oder alle aktiven Bildschirme.",
             "options": {
               "currentMonitor": "Aktueller Bildschirm",
+              "visitedMonitors": "Besuchte Bildschirme",
               "allMonitors": "Alle Bildschirme"
             }
           },

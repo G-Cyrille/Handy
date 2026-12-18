@@ -647,9 +647,10 @@
           "permissionMissing": "시스템 설정 › 개인정보 보호 및 보안 › 화면 기록에서 Handy를 허용한 뒤 Handy를 다시 시작하세요.",
           "scope": {
             "label": "캡처할 화면",
-            "description": "커서 아래 모니터를 캡처하거나 활성화된 모든 모니터를 하나의 이미지로 합칩니다.",
+            "description": "시작 모니터, 녹음 중 커서가 이동한 모든 모니터 또는 활성화된 모든 모니터를 보냅니다.",
             "options": {
               "currentMonitor": "현재 모니터",
+              "visitedMonitors": "커서가 거친 모니터",
               "allMonitors": "모든 모니터"
             }
           },

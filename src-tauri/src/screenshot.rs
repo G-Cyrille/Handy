@@ -2,12 +2,15 @@
 //!
 //! When the "screenshot context" setting is on, the post-processing shortcut
 //! grabs either the monitor under the cursor or every active monitor *before*
-//! the recording overlay appears. Multi-monitor captures keep a detailed
-//! panorama for history and send each monitor to the LLM as a separate image,
-//! so adding displays does not reduce the readable resolution of each one.
-//! An optional enlarged pointer marks the cursor at capture time in both outputs. The
-//! JPEG bytes are only written to disk next to the WAV once the history entry
-//! is saved, so cancelled or empty recordings leave no file behind.
+//! the recording overlay appears. With `VisitedMonitors`, every active monitor
+//! is grabbed up front and the cursor is tracked until recording stops so only
+//! the monitors the cursor visited are encoded and sent. Multi-monitor captures
+//! keep a detailed panorama for history and send each monitor to the LLM as a
+//! separate image, so adding displays does not reduce the readable resolution of
+//! each one. An optional enlarged pointer marks the cursor at capture time in
+//! both outputs. The JPEG bytes are only written to disk next to the WAV once
+//! the history entry is saved, so cancelled or empty recordings leave no file
+//! behind.
 //!
 //! Capture itself is macOS-only for now; other platforms return no capture and
 //! the pipeline transparently stays text-only.
@@ -18,14 +21,25 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{replace, resize, FilterType};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use log::{debug, error, warn};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Longest edge of each image sent to the LLM, in pixels.
 pub const MAX_EDGE: u32 = 1600;
 /// JPEG quality used for the encoded screenshot.
 pub const JPEG_QUALITY: u8 = 80;
+/// Polling interval for tracking which monitors the cursor visits during recording.
+const CURSOR_POLL_INTERVAL: Duration = Duration::from_millis(30);
+
+/// A display's rectangle in the virtual desktop's logical coordinate space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MonitorBounds {
+    x: i32,
+    y: i32,
+    logical_width: u32,
+    logical_height: u32,
+}
 
 /// One display capture and its rectangle in the virtual desktop's logical
 /// coordinate space. The raw image can use a higher pixel density on Retina
@@ -36,6 +50,105 @@ struct MonitorCapture {
     logical_width: u32,
     logical_height: u32,
     image: RgbaImage,
+}
+
+impl MonitorCapture {
+    fn bounds(&self) -> MonitorBounds {
+        MonitorBounds {
+            x: self.x,
+            y: self.y,
+            logical_width: self.logical_width,
+            logical_height: self.logical_height,
+        }
+    }
+}
+
+/// Find the monitor containing `cursor` in logical desktop coordinates.
+///
+/// Uses half-open `[x, x + width) × [y, y + height)` bounds first so shared
+/// borders between adjacent displays never double-match, and falls back to the
+/// nearest non-empty display for points sitting on an outer edge.
+fn monitor_index_at_point(monitors: &[MonitorBounds], cursor: (f64, f64)) -> Option<usize> {
+    let (cx, cy) = cursor;
+    if let Some(index) = monitors.iter().position(|monitor| {
+        if monitor.logical_width == 0 || monitor.logical_height == 0 {
+            return false;
+        }
+        let left = f64::from(monitor.x);
+        let top = f64::from(monitor.y);
+        let right = left + f64::from(monitor.logical_width);
+        let bottom = top + f64::from(monitor.logical_height);
+        cx >= left && cx < right && cy >= top && cy < bottom
+    }) {
+        return Some(index);
+    }
+
+    monitors
+        .iter()
+        .enumerate()
+        .filter(|(_, monitor)| monitor.logical_width > 0 && monitor.logical_height > 0)
+        .min_by(|(_, a), (_, b)| {
+            squared_distance_to_monitor(a, cursor)
+                .total_cmp(&squared_distance_to_monitor(b, cursor))
+        })
+        .map(|(index, _)| index)
+}
+
+fn squared_distance_to_monitor(monitor: &MonitorBounds, cursor: (f64, f64)) -> f64 {
+    let left = f64::from(monitor.x);
+    let top = f64::from(monitor.y);
+    let right = left + f64::from(monitor.logical_width);
+    let bottom = top + f64::from(monitor.logical_height);
+    let clamped_x = cursor.0.clamp(left, right);
+    let clamped_y = cursor.1.clamp(top, bottom);
+    let dx = cursor.0 - clamped_x;
+    let dy = cursor.1 - clamped_y;
+    dx * dx + dy * dy
+}
+
+fn record_cursor_position(
+    monitors: &[MonitorBounds],
+    visited: &mut Vec<usize>,
+    cursor: (f64, f64),
+) {
+    if let Some(index) = monitor_index_at_point(monitors, cursor) {
+        if !visited.contains(&index) {
+            visited.push(index);
+        }
+    }
+}
+
+/// Filter captured monitors to the ones visited by the cursor, preserving
+/// first-visit order and collapsing a single visited display to `Single`.
+fn select_visited_monitors(
+    monitors: Vec<MonitorCapture>,
+    visited: &[usize],
+) -> Option<RawScreenshot> {
+    if monitors.is_empty() {
+        return None;
+    }
+
+    let mut slots: Vec<Option<MonitorCapture>> = monitors.into_iter().map(Some).collect();
+    let mut selected = Vec::with_capacity(visited.len().min(slots.len()));
+    for &index in visited {
+        if let Some(capture) = slots.get_mut(index).and_then(Option::take) {
+            selected.push(capture);
+        }
+    }
+
+    if selected.is_empty() {
+        if let Some(first) = slots.into_iter().flatten().next() {
+            selected.push(first);
+        }
+    }
+
+    match selected.len() {
+        0 => None,
+        1 => Some(RawScreenshot::Single(
+            selected.into_iter().next().unwrap().image,
+        )),
+        _ => Some(RawScreenshot::Multiple(selected)),
+    }
 }
 
 /// Draw an enlarged mouse pointer with its hotspot at the captured position.
@@ -424,6 +537,121 @@ fn encode_capture(raw: RawScreenshot) -> Result<CapturedScreenshot, String> {
     }
 }
 
+struct RawCapture {
+    raw: RawScreenshot,
+    initial_cursor: Option<(f64, f64)>,
+}
+
+#[cfg(target_os = "macos")]
+fn current_cursor_position() -> Option<(f64, f64)> {
+    use objc2_core_graphics::CGEvent;
+
+    let event = CGEvent::new(None)?;
+    let cursor = CGEvent::location(Some(&event));
+    Some((cursor.x, cursor.y))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn current_cursor_position() -> Option<(f64, f64)> {
+    None
+}
+
+/// Polls the cursor position during recording to record every visited monitor.
+struct CursorTracker {
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+    visited: Arc<Mutex<Vec<usize>>>,
+    bounds: Vec<MonitorBounds>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl CursorTracker {
+    fn start(bounds: Vec<MonitorBounds>, initial_cursor: Option<(f64, f64)>) -> Self {
+        Self::start_with_sampler(
+            bounds,
+            initial_cursor,
+            CURSOR_POLL_INTERVAL,
+            current_cursor_position,
+        )
+    }
+
+    fn start_with_sampler<F>(
+        bounds: Vec<MonitorBounds>,
+        initial_cursor: Option<(f64, f64)>,
+        poll_interval: Duration,
+        sampler: F,
+    ) -> Self
+    where
+        F: Fn() -> Option<(f64, f64)> + Send + 'static,
+    {
+        let mut initial_visited = Vec::new();
+        if let Some(cursor) = initial_cursor {
+            record_cursor_position(&bounds, &mut initial_visited, cursor);
+        }
+
+        let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let visited = Arc::new(Mutex::new(initial_visited));
+
+        let thread_stop = Arc::clone(&stop_signal);
+        let thread_visited = Arc::clone(&visited);
+        let thread_bounds = bounds.clone();
+        let handle = std::thread::Builder::new()
+            .name("screenshot-cursor-tracker".into())
+            .spawn(move || {
+                let (lock, cvar) = &*thread_stop;
+                let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*stopped {
+                    let (guard, _) = cvar
+                        .wait_timeout(stopped, poll_interval)
+                        .unwrap_or_else(|e| e.into_inner());
+                    stopped = guard;
+                    if *stopped {
+                        break;
+                    }
+                    drop(stopped);
+                    if let Some(pos) = sampler() {
+                        let mut visited_guard =
+                            thread_visited.lock().unwrap_or_else(|e| e.into_inner());
+                        record_cursor_position(&thread_bounds, &mut visited_guard, pos);
+                    }
+                    stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                }
+            })
+            .ok();
+
+        Self {
+            stop_signal,
+            visited,
+            bounds,
+            handle,
+        }
+    }
+
+    fn signal_stop(&self) {
+        let (lock, cvar) = &*self.stop_signal;
+        let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *stopped = true;
+        cvar.notify_all();
+    }
+
+    fn finish(mut self, final_cursor: Option<(f64, f64)>) -> Vec<usize> {
+        self.signal_stop();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        let mut visited = self.visited.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cursor) = final_cursor {
+            record_cursor_position(&self.bounds, &mut visited, cursor);
+        }
+        visited.clone()
+    }
+}
+
+impl Drop for CursorTracker {
+    fn drop(&mut self) {
+        self.signal_stop();
+    }
+}
+
 /// Grab the requested monitor scope as raw RGBA pixels.
 ///
 /// Never prompts for permission: the Screen Recording check is a preflight, so
@@ -434,8 +662,8 @@ fn capture_screenshot(
     scope: ScreenshotCaptureScope,
     cursor_highlight: bool,
     focus_highlight: bool,
-) -> Result<RawScreenshot, String> {
-    use objc2_core_graphics::{CGEvent, CGPreflightScreenCaptureAccess};
+) -> Result<RawCapture, String> {
+    use objc2_core_graphics::CGPreflightScreenCaptureAccess;
 
     if !CGPreflightScreenCaptureAccess() {
         return Err("Screen Recording permission not granted".to_string());
@@ -444,17 +672,21 @@ fn capture_screenshot(
     let focused_bounds = focus_highlight
         .then(crate::screenshot_focus::focused_text_bounds)
         .flatten();
-    let cursor = CGEvent::location(CGEvent::new(None).as_deref());
-    let cursor_position = (cursor.x, cursor.y);
+    let initial_cursor = current_cursor_position();
+    let cursor_position = initial_cursor.unwrap_or((0.0, 0.0));
     match scope {
         ScreenshotCaptureScope::CurrentMonitor => {
-            let monitor = xcap::Monitor::from_point(cursor.x as i32, cursor.y as i32)
-                .map_err(|err| format!("no monitor under cursor: {err}"))?;
+            let monitor =
+                xcap::Monitor::from_point(cursor_position.0 as i32, cursor_position.1 as i32)
+                    .map_err(|err| format!("no monitor under cursor: {err}"))?;
             let image = monitor
                 .capture_image()
                 .map_err(|err| format!("monitor capture failed: {err}"))?;
             if !cursor_highlight && focused_bounds.is_none() {
-                return Ok(RawScreenshot::Single(image));
+                return Ok(RawCapture {
+                    raw: RawScreenshot::Single(image),
+                    initial_cursor,
+                });
             }
             let mut capture = MonitorCapture {
                 x: monitor.x().map_err(|err| err.to_string())?,
@@ -469,9 +701,12 @@ fn capture_screenshot(
             if cursor_highlight {
                 mark_cursor(&mut capture, cursor_position);
             }
-            Ok(RawScreenshot::Single(capture.image))
+            Ok(RawCapture {
+                raw: RawScreenshot::Single(capture.image),
+                initial_cursor,
+            })
         }
-        ScreenshotCaptureScope::AllMonitors => {
+        ScreenshotCaptureScope::AllMonitors | ScreenshotCaptureScope::VisitedMonitors => {
             let monitors = xcap::Monitor::all()
                 .map_err(|err| format!("failed to list active monitors: {err}"))?;
             let mut capture_threads = Vec::with_capacity(monitors.len());
@@ -527,7 +762,10 @@ fn capture_screenshot(
             }
             match first_error {
                 Some(err) => Err(err),
-                None => Ok(RawScreenshot::Multiple(captures)),
+                None => Ok(RawCapture {
+                    raw: RawScreenshot::Multiple(captures),
+                    initial_cursor,
+                }),
             }
         }
     }
@@ -538,8 +776,27 @@ fn capture_screenshot(
     _scope: ScreenshotCaptureScope,
     _cursor_highlight: bool,
     _focus_highlight: bool,
-) -> Result<RawScreenshot, String> {
+) -> Result<RawCapture, String> {
     Err("screenshot capture is not supported on this platform".to_string())
+}
+
+fn spawn_encode(raw: RawScreenshot) -> PendingScreenshot {
+    let processing_started = Instant::now();
+    let handle = std::thread::spawn(move || match encode_capture(raw) {
+        Ok(screenshot) => {
+            debug!(
+                "Screenshot context composed and encoded to {} bytes in {:?}",
+                screenshot.jpeg.len(),
+                processing_started.elapsed()
+            );
+            Some(screenshot)
+        }
+        Err(err) => {
+            warn!("Screenshot context dropped: {err}");
+            None
+        }
+    });
+    PendingScreenshot(handle)
 }
 
 /// Encoding work still running for the current dictation.
@@ -558,18 +815,32 @@ impl PendingScreenshot {
     }
 }
 
+enum PendingCapture {
+    Encoded {
+        pending: PendingScreenshot,
+        has_all_monitors: bool,
+    },
+    Visited {
+        monitors: Vec<MonitorCapture>,
+        tracker: CursorTracker,
+    },
+}
+
 /// Per-dictation screenshot state, managed by Tauri.
 ///
 /// `begin_capture` grabs the displays synchronously so it completes before the
-/// overlay shows. Multi-monitor grabs run in parallel. Composition, resizing,
-/// and encoding then happen on a worker thread. The stop path moves the worker
-/// out with `take_pending` and joins it once it needs the bytes; cancellation
-/// calls `discard`, which drops the handle without joining: processing still in
-/// flight finishes on its own thread and its bytes are thrown away, so nothing
-/// from an abandoned dictation reaches the LLM or the disk.
+/// overlay shows. Multi-monitor grabs run in parallel. For `CurrentMonitor` and
+/// `AllMonitors`, composition, resizing, and encoding start immediately on a
+/// worker thread. For `VisitedMonitors`, all raw monitors are kept while a
+/// lightweight tracker records every monitor the cursor visits; on stop,
+/// `take_pending` finishes tracking and encodes only the visited displays (or
+/// all of them when the caller requests every captured display). Cancellation
+/// calls `discard`, which stops tracking immediately and drops any unencoded
+/// buffers or encoding handle so nothing from an abandoned dictation reaches
+/// the LLM or the disk.
 #[derive(Default)]
 pub struct ScreenshotContext {
-    pending: Mutex<Option<PendingScreenshot>>,
+    pending: Mutex<Option<PendingCapture>>,
 }
 
 impl ScreenshotContext {
@@ -577,8 +848,9 @@ impl ScreenshotContext {
         Self::default()
     }
 
-    /// Capture the requested monitor scope and start encoding it. Failures are
-    /// logged and leave no pending capture (text-only post-processing).
+    /// Capture the requested monitor scope and start encoding or cursor
+    /// tracking. Failures are logged and leave no pending capture (text-only
+    /// post-processing).
     pub fn begin_capture(
         &self,
         scope: ScreenshotCaptureScope,
@@ -586,8 +858,8 @@ impl ScreenshotContext {
         focus_highlight: bool,
     ) {
         let started = Instant::now();
-        let raw = match capture_screenshot(scope, cursor_highlight, focus_highlight) {
-            Ok(image) => image,
+        let capture = match capture_screenshot(scope, cursor_highlight, focus_highlight) {
+            Ok(capture) => capture,
             Err(err) => {
                 warn!("Screenshot context skipped: {err}");
                 self.discard();
@@ -596,49 +868,109 @@ impl ScreenshotContext {
         };
         debug!(
             "Captured {} raw screenshot image(s) ({scope:?}) in {:?}",
-            raw.image_count(),
+            capture.raw.image_count(),
             started.elapsed()
         );
 
-        let processing_started = Instant::now();
-        let handle = std::thread::spawn(move || match encode_capture(raw) {
-            Ok(screenshot) => {
-                debug!(
-                    "Screenshot context composed and encoded to {} bytes in {:?}",
-                    screenshot.jpeg.len(),
-                    processing_started.elapsed()
-                );
-                Some(screenshot)
+        let next = match (scope, capture.raw) {
+            (ScreenshotCaptureScope::VisitedMonitors, RawScreenshot::Multiple(monitors))
+                if monitors.len() > 1 =>
+            {
+                let bounds: Vec<MonitorBounds> =
+                    monitors.iter().map(MonitorCapture::bounds).collect();
+                let tracker = CursorTracker::start(bounds, capture.initial_cursor);
+                PendingCapture::Visited { monitors, tracker }
             }
-            Err(err) => {
-                warn!("Screenshot context dropped: {err}");
-                None
+            (ScreenshotCaptureScope::VisitedMonitors, RawScreenshot::Multiple(mut monitors))
+                if monitors.len() == 1 =>
+            {
+                let single = RawScreenshot::Single(monitors.remove(0).image);
+                PendingCapture::Encoded {
+                    pending: spawn_encode(single),
+                    has_all_monitors: true,
+                }
             }
-        });
+            (_, raw) => PendingCapture::Encoded {
+                pending: spawn_encode(raw),
+                has_all_monitors: scope != ScreenshotCaptureScope::CurrentMonitor,
+            },
+        };
 
-        if self
-            .replace_pending(Some(PendingScreenshot(handle)))
-            .is_some()
-        {
+        if self.replace_pending(Some(next)).is_some() {
             debug!("Replaced a pending screenshot from a dictation that never stopped");
         }
     }
 
+    /// Whether the active capture already holds every display from before the
+    /// overlay appeared (true for both `AllMonitors` and `VisitedMonitors`).
+    pub fn has_all_monitors_capture(&self) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        matches!(
+            &*pending,
+            Some(
+                PendingCapture::Encoded {
+                    has_all_monitors: true,
+                    ..
+                } | PendingCapture::Visited { .. }
+            )
+        )
+    }
+
     /// Hand the pending capture (if any) to the caller. The context is empty
-    /// afterwards.
+    /// afterwards. For `VisitedMonitors`, tracking stops here and only the
+    /// monitors the cursor visited are encoded.
     pub fn take_pending(&self) -> Option<PendingScreenshot> {
-        self.replace_pending(None)
+        self.take_pending_inner(false)
+    }
+
+    /// Hand the pending capture (if any) to the caller, keeping every captured
+    /// monitor if a `VisitedMonitors` capture is active (e.g. after rotating
+    /// into T3 Code mode mid-recording).
+    pub fn take_pending_all(&self) -> Option<PendingScreenshot> {
+        self.take_pending_inner(true)
+    }
+
+    fn take_pending_inner(&self, include_all_captured: bool) -> Option<PendingScreenshot> {
+        let pending = self.replace_pending(None)?;
+        match pending {
+            PendingCapture::Encoded { pending, .. } => Some(pending),
+            PendingCapture::Visited { monitors, tracker } => {
+                if include_all_captured {
+                    drop(tracker);
+                    let raw = if monitors.len() == 1 {
+                        RawScreenshot::Single(monitors.into_iter().next().unwrap().image)
+                    } else {
+                        RawScreenshot::Multiple(monitors)
+                    };
+                    Some(spawn_encode(raw))
+                } else {
+                    let final_cursor = current_cursor_position();
+                    let total = monitors.len();
+                    let visited = tracker.finish(final_cursor);
+                    debug!(
+                        "Visited {} of {} monitor(s) during recording: {:?}",
+                        visited.len(),
+                        total,
+                        visited
+                    );
+                    select_visited_monitors(monitors, &visited).map(spawn_encode)
+                }
+            }
+        }
     }
 
     /// Forget any pending capture. Does not wait for the encoder: the thread
     /// detaches and its result is dropped when it finishes.
     pub fn discard(&self) {
-        if self.take_pending().is_some() {
+        if self.replace_pending(None).is_some() {
             debug!("Discarded pending screenshot context");
         }
     }
 
-    fn replace_pending(&self, next: Option<PendingScreenshot>) -> Option<PendingScreenshot> {
+    fn replace_pending(&self, next: Option<PendingCapture>) -> Option<PendingCapture> {
         let mut pending = self
             .pending
             .lock()
@@ -899,7 +1231,10 @@ mod tests {
         assert!(context.take_pending().is_none());
 
         let handle = std::thread::spawn(|| encode_screenshot(solid_image(10, 10)).ok());
-        context.replace_pending(Some(PendingScreenshot(handle)));
+        context.replace_pending(Some(PendingCapture::Encoded {
+            pending: PendingScreenshot(handle),
+            has_all_monitors: false,
+        }));
 
         let pending = context.take_pending().expect("pending capture");
         assert!(context.take_pending().is_none());
@@ -910,9 +1245,191 @@ mod tests {
     fn discard_drops_pending_capture() {
         let context = ScreenshotContext::new();
         let handle = std::thread::spawn(|| encode_screenshot(solid_image(10, 10)).ok());
-        context.replace_pending(Some(PendingScreenshot(handle)));
+        context.replace_pending(Some(PendingCapture::Encoded {
+            pending: PendingScreenshot(handle),
+            has_all_monitors: false,
+        }));
 
         context.discard();
         assert!(context.take_pending().is_none());
+    }
+
+    #[test]
+    fn monitor_index_at_point_handles_negative_coords_shared_borders_and_outer_edges() {
+        let monitors = vec![
+            MonitorBounds {
+                x: -1440,
+                y: 0,
+                logical_width: 1440,
+                logical_height: 900,
+            },
+            MonitorBounds {
+                x: 0,
+                y: 0,
+                logical_width: 1920,
+                logical_height: 1080,
+            },
+            MonitorBounds {
+                x: 1920,
+                y: 0,
+                logical_width: 1920,
+                logical_height: 1080,
+            },
+        ];
+
+        assert_eq!(monitor_index_at_point(&monitors, (-720.0, 450.0)), Some(0));
+        // Shared border between monitor 0 and monitor 1 belongs to monitor 1
+        assert_eq!(monitor_index_at_point(&monitors, (0.0, 450.0)), Some(1));
+        assert_eq!(monitor_index_at_point(&monitors, (-0.1, 450.0)), Some(0));
+        // Shared border between monitor 1 and monitor 2 belongs to monitor 2
+        assert_eq!(monitor_index_at_point(&monitors, (1920.0, 100.0)), Some(2));
+        // Outer right edge of monitor 2 falls back to nearest monitor (2)
+        assert_eq!(monitor_index_at_point(&monitors, (3840.0, 1080.0)), Some(2));
+        assert_eq!(monitor_index_at_point(&[], (10.0, 10.0)), None);
+    }
+
+    #[test]
+    fn select_visited_monitors_filters_preserves_order_and_collapses_single() {
+        let make_monitors = || {
+            vec![
+                MonitorCapture {
+                    x: 0,
+                    y: 0,
+                    logical_width: 100,
+                    logical_height: 100,
+                    image: RgbaImage::from_pixel(100, 100, Rgba([255, 0, 0, 255])),
+                },
+                MonitorCapture {
+                    x: 100,
+                    y: 0,
+                    logical_width: 100,
+                    logical_height: 100,
+                    image: RgbaImage::from_pixel(100, 100, Rgba([0, 255, 0, 255])),
+                },
+                MonitorCapture {
+                    x: 200,
+                    y: 0,
+                    logical_width: 100,
+                    logical_height: 100,
+                    image: RgbaImage::from_pixel(100, 100, Rgba([0, 0, 255, 255])),
+                },
+            ]
+        };
+
+        // Only monitor 1 visited -> single image (no multi-image sidecar)
+        let single_raw = select_visited_monitors(make_monitors(), &[1]).unwrap();
+        assert_eq!(single_raw.image_count(), 1);
+        let single = encode_capture(single_raw).unwrap();
+        assert!(single.llm_jpegs.is_empty());
+
+        // Monitor 2 then monitor 0 visited (with duplicates ignored) -> 2 monitors in visit order
+        let multi_raw = select_visited_monitors(make_monitors(), &[2, 0, 2]).unwrap();
+        assert_eq!(multi_raw.image_count(), 2);
+        let multi = encode_capture(multi_raw).unwrap();
+        assert_eq!(multi.llm_jpegs.len(), 2);
+        let first = image::load_from_memory(&multi.llm_jpegs[0])
+            .unwrap()
+            .to_rgb8();
+        let second = image::load_from_memory(&multi.llm_jpegs[1])
+            .unwrap()
+            .to_rgb8();
+        assert!(
+            first.get_pixel(50, 50)[2] > 200,
+            "screen 1 should be blue (monitor 2)"
+        );
+        assert!(
+            second.get_pixel(50, 50)[0] > 200,
+            "screen 2 should be red (monitor 0)"
+        );
+
+        // Empty visited list falls back to first captured monitor rather than dropping capture
+        let fallback_raw = select_visited_monitors(make_monitors(), &[]).unwrap();
+        assert_eq!(fallback_raw.image_count(), 1);
+    }
+
+    #[test]
+    fn cursor_tracker_records_initial_polled_and_final_monitors_deduplicated() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let bounds = vec![
+            MonitorBounds {
+                x: 0,
+                y: 0,
+                logical_width: 1000,
+                logical_height: 1000,
+            },
+            MonitorBounds {
+                x: 1000,
+                y: 0,
+                logical_width: 1000,
+                logical_height: 1000,
+            },
+            MonitorBounds {
+                x: 2000,
+                y: 0,
+                logical_width: 1000,
+                logical_height: 1000,
+            },
+        ];
+
+        let step = Arc::new(AtomicUsize::new(0));
+        let step_clone = Arc::clone(&step);
+        let tracker = CursorTracker::start_with_sampler(
+            bounds,
+            Some((100.0, 100.0)),
+            Duration::from_millis(5),
+            move || {
+                let n = step_clone.fetch_add(1, Ordering::SeqCst);
+                match n {
+                    0 => Some((1500.0, 500.0)), // monitor 1
+                    _ => Some((200.0, 200.0)),  // back to monitor 0
+                }
+            },
+        );
+
+        // Wait until at least two polls have run
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while step.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Final cursor lands on monitor 2
+        let visited = tracker.finish(Some((2500.0, 100.0)));
+        assert_eq!(visited, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn visited_context_reports_all_monitors_and_can_promote_to_all() {
+        let context = ScreenshotContext::new();
+        let monitors = vec![
+            MonitorCapture {
+                x: 0,
+                y: 0,
+                logical_width: 100,
+                logical_height: 100,
+                image: solid_image(100, 100),
+            },
+            MonitorCapture {
+                x: 100,
+                y: 0,
+                logical_width: 100,
+                logical_height: 100,
+                image: solid_image(100, 100),
+            },
+        ];
+        let bounds = monitors.iter().map(MonitorCapture::bounds).collect();
+        let tracker = CursorTracker::start_with_sampler(
+            bounds,
+            Some((50.0, 50.0)),
+            Duration::from_millis(50),
+            || Some((50.0, 50.0)),
+        );
+        context.replace_pending(Some(PendingCapture::Visited { monitors, tracker }));
+
+        assert!(context.has_all_monitors_capture());
+        // Requesting all captured displays (e.g. after cycling to T3 Code mode) keeps both
+        let pending = context.take_pending_all().expect("pending capture");
+        let screenshot = pending.wait().expect("encoded screenshot");
+        assert_eq!(screenshot.llm_jpegs().len(), 2);
     }
 }

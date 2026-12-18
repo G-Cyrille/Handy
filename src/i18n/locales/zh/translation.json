@@ -647,9 +647,10 @@
           "permissionMissing": "请在“系统设置 › 隐私与安全性 › 屏幕录制”中允许 Handy，然后重新启动 Handy。",
           "scope": {
             "label": "要截取的屏幕",
-            "description": "截取光标所在的显示器，或将所有活动显示器合成为一张图片。",
+            "description": "发送起始显示器、录音期间光标经过的每个显示器，或所有活动显示器。",
             "options": {
               "currentMonitor": "当前显示器",
+              "visitedMonitors": "光标经过的显示器",
               "allMonitors": "所有显示器"
             }
           },
