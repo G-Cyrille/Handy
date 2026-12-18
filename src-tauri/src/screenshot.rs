@@ -38,11 +38,20 @@ const MAX_TRAIL_POINTS: usize = 10_000;
 /// Upper bound on stored click markers per dictation.
 const MAX_TRAIL_CLICKS: usize = 256;
 
-const TRAIL_HALO_COLOR: Rgba<u8> = Rgba([255, 255, 255, 255]);
-const TRAIL_LINE_COLOR: Rgba<u8> = Rgba([255, 120, 0, 255]);
-const LEFT_CLICK_COLOR: Rgba<u8> = Rgba([255, 70, 0, 255]);
-const RIGHT_CLICK_COLOR: Rgba<u8> = Rgba([145, 65, 255, 255]);
-const OTHER_CLICK_COLOR: Rgba<u8> = Rgba([0, 180, 170, 255]);
+const TRAIL_LINE_COLOR: [u8; 3] = [255, 122, 0];
+const LEFT_CLICK_COLOR: [u8; 3] = [255, 65, 0];
+const RIGHT_CLICK_COLOR: [u8; 3] = [155, 75, 255];
+const OTHER_CLICK_COLOR: [u8; 3] = [0, 185, 175];
+
+const LAYER_NONE: u8 = 0;
+const LAYER_LEFT_RIPPLE: u8 = 1;
+const LAYER_RIGHT_RIPPLE: u8 = 2;
+const LAYER_OTHER_RIPPLE: u8 = 3;
+const LAYER_TRAIL: u8 = 4;
+const LAYER_END_DOT: u8 = 5;
+const LAYER_LEFT_RING: u8 = 6;
+const LAYER_RIGHT_RING: u8 = 7;
+const LAYER_OTHER_RING: u8 = 8;
 
 /// A display's rectangle in the virtual desktop's logical coordinate space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,11 +282,232 @@ fn mark_focused_field(monitor: &mut MonitorCapture, bounds: (f64, f64, f64, f64)
     }
 }
 
+/// Per-pixel layer mask so semi-transparent dashes, joints, and click rings
+/// blend cleanly onto the screenshot exactly once per pixel without darkening
+/// at segment overlaps.
+struct TrailMask {
+    width: u32,
+    height: u32,
+    layers: Vec<u8>,
+    dirty_min_x: u32,
+    dirty_min_y: u32,
+    dirty_max_x: u32,
+    dirty_max_y: u32,
+    has_dirty: bool,
+}
+
+impl TrailMask {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            layers: vec![LAYER_NONE; (width as usize).saturating_mul(height as usize)],
+            dirty_min_x: width,
+            dirty_min_y: height,
+            dirty_max_x: 0,
+            dirty_max_y: 0,
+            has_dirty: false,
+        }
+    }
+
+    #[inline]
+    fn mark_dirty_rect(&mut self, min_x: u32, min_y: u32, max_x: u32, max_y: u32) {
+        if !self.has_dirty {
+            self.dirty_min_x = min_x;
+            self.dirty_min_y = min_y;
+            self.dirty_max_x = max_x;
+            self.dirty_max_y = max_y;
+            self.has_dirty = true;
+        } else {
+            self.dirty_min_x = self.dirty_min_x.min(min_x);
+            self.dirty_min_y = self.dirty_min_y.min(min_y);
+            self.dirty_max_x = self.dirty_max_x.max(max_x);
+            self.dirty_max_y = self.dirty_max_y.max(max_y);
+        }
+    }
+
+    #[inline]
+    fn put(&mut self, x: u32, y: u32, layer: u8) {
+        let idx = (y as usize) * (self.width as usize) + (x as usize);
+        if layer > self.layers[idx] {
+            self.layers[idx] = layer;
+        }
+    }
+
+    fn draw_segment(&mut self, start: (f64, f64), end: (f64, f64), radius: f64, layer: u8) {
+        let w = f64::from(self.width);
+        let h = f64::from(self.height);
+        if w == 0.0 || h == 0.0 {
+            return;
+        }
+        let seg_min_x = start.0.min(end.0) - radius;
+        let seg_max_x = start.0.max(end.0) + radius;
+        let seg_min_y = start.1.min(end.1) - radius;
+        let seg_max_y = start.1.max(end.1) + radius;
+        if seg_max_x < 0.0 || seg_min_x >= w || seg_max_y < 0.0 || seg_min_y >= h {
+            return;
+        }
+        let min_x = seg_min_x.floor().max(0.0) as u32;
+        let max_x = seg_max_x.ceil().min(w - 1.0) as u32;
+        let min_y = seg_min_y.floor().max(0.0) as u32;
+        let max_y = seg_max_y.ceil().min(h - 1.0) as u32;
+        self.mark_dirty_rect(min_x, min_y, max_x, max_y);
+
+        let vx = end.0 - start.0;
+        let vy = end.1 - start.1;
+        let squared_length = vx * vx + vy * vy;
+        let radius_sq = radius * radius;
+        let narrow_x = vy.abs() > 1e-6;
+        for y in min_y..=max_y {
+            let yf = f64::from(y);
+            let (row_min_x, row_max_x) = if narrow_x {
+                let t0 = ((yf - radius - start.1) / vy).clamp(0.0, 1.0);
+                let t1 = ((yf + radius - start.1) / vy).clamp(0.0, 1.0);
+                let x0 = start.0 + t0 * vx;
+                let x1 = start.0 + t1 * vx;
+                let lo = (x0.min(x1) - radius).floor().max(f64::from(min_x)) as u32;
+                let hi = (x0.max(x1) + radius).ceil().min(f64::from(max_x)) as u32;
+                (lo, hi)
+            } else {
+                (min_x, max_x)
+            };
+            let py = yf - start.1;
+            for x in row_min_x..=row_max_x {
+                let px = f64::from(x) - start.0;
+                let t = if squared_length > 1e-9 {
+                    ((px * vx + py * vy) / squared_length).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let dx = px - t * vx;
+                let dy = py - t * vy;
+                if dx * dx + dy * dy <= radius_sq {
+                    self.put(x, y, layer);
+                }
+            }
+        }
+    }
+
+    fn draw_ring(&mut self, center: (f64, f64), radius: f64, half_thickness: f64, layer: u8) {
+        let w = f64::from(self.width);
+        let h = f64::from(self.height);
+        if w == 0.0 || h == 0.0 {
+            return;
+        }
+        let outer = radius + half_thickness;
+        let inner = (radius - half_thickness).max(0.0);
+        let min_xf = center.0 - outer;
+        let max_xf = center.0 + outer;
+        let min_yf = center.1 - outer;
+        let max_yf = center.1 + outer;
+        if max_xf < 0.0 || min_xf >= w || max_yf < 0.0 || min_yf >= h {
+            return;
+        }
+        let min_x = min_xf.floor().max(0.0) as u32;
+        let max_x = max_xf.ceil().min(w - 1.0) as u32;
+        let min_y = min_yf.floor().max(0.0) as u32;
+        let max_y = max_yf.ceil().min(h - 1.0) as u32;
+        self.mark_dirty_rect(min_x, min_y, max_x, max_y);
+
+        let inner_sq = inner * inner;
+        let outer_sq = outer * outer;
+        for y in min_y..=max_y {
+            let dy = f64::from(y) - center.1;
+            let dy_sq = dy * dy;
+            for x in min_x..=max_x {
+                let dx = f64::from(x) - center.0;
+                let dist_sq = dx * dx + dy_sq;
+                if dist_sq >= inner_sq && dist_sq <= outer_sq {
+                    self.put(x, y, layer);
+                }
+            }
+        }
+    }
+
+    fn blend_onto(&self, image: &mut RgbaImage) {
+        if !self.has_dirty {
+            return;
+        }
+        let width = self.width as usize;
+        for y in self.dirty_min_y..=self.dirty_max_y {
+            let row = (y as usize) * width;
+            for x in self.dirty_min_x..=self.dirty_max_x {
+                let layer = self.layers[row + (x as usize)];
+                let Some((rgb, alpha)) = trail_layer_style(layer) else {
+                    continue;
+                };
+                let dst = image.get_pixel_mut(x, y);
+                let inv = 255 - u16::from(alpha);
+                let a = u16::from(alpha);
+                dst[0] = ((u16::from(rgb[0]) * a + u16::from(dst[0]) * inv + 127) / 255) as u8;
+                dst[1] = ((u16::from(rgb[1]) * a + u16::from(dst[1]) * inv + 127) / 255) as u8;
+                dst[2] = ((u16::from(rgb[2]) * a + u16::from(dst[2]) * inv + 127) / 255) as u8;
+                dst[3] = 255;
+            }
+        }
+    }
+}
+
+fn trail_layer_style(layer: u8) -> Option<([u8; 3], u8)> {
+    match layer {
+        LAYER_LEFT_RIPPLE => Some((LEFT_CLICK_COLOR, 92)), // ~36%
+        LAYER_RIGHT_RIPPLE => Some((RIGHT_CLICK_COLOR, 92)),
+        LAYER_OTHER_RIPPLE => Some((OTHER_CLICK_COLOR, 92)),
+        LAYER_TRAIL => Some((TRAIL_LINE_COLOR, 158)), // ~62%
+        LAYER_END_DOT => Some((TRAIL_LINE_COLOR, 184)), // ~72%
+        LAYER_LEFT_RING => Some((LEFT_CLICK_COLOR, 209)), // ~82%
+        LAYER_RIGHT_RING => Some((RIGHT_CLICK_COLOR, 209)),
+        LAYER_OTHER_RING => Some((OTHER_CLICK_COLOR, 209)),
+        _ => None,
+    }
+}
+
+fn rasterize_dashed_polyline(
+    mask: &mut TrailMask,
+    points: &[(f64, f64)],
+    radius: f64,
+    dash_len: f64,
+    gap_len: f64,
+    layer: u8,
+) {
+    if points.len() < 2 {
+        return;
+    }
+    let pattern_len = dash_len + gap_len;
+    let mut dist_along_path = 0.0;
+    for window in points.windows(2) {
+        let a = window[0];
+        let b = window[1];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let seg_len = dx.hypot(dy);
+        if seg_len < 1e-6 {
+            continue;
+        }
+        let mut offset = 0.0;
+        while offset < seg_len {
+            let phase = (dist_along_path + offset) % pattern_len;
+            if phase < dash_len {
+                let step = (dash_len - phase).min(seg_len - offset);
+                let t0 = offset / seg_len;
+                let t1 = (offset + step) / seg_len;
+                let p0 = (a.0 + dx * t0, a.1 + dy * t0);
+                let p1 = (a.0 + dx * t1, a.1 + dy * t1);
+                mask.draw_segment(p0, p1, radius, layer);
+                offset += step;
+            } else {
+                offset += (pattern_len - phase).min(seg_len - offset);
+            }
+        }
+        dist_along_path += seg_len;
+    }
+}
+
 /// Draw the recorded cursor path and click markers onto `monitor`.
 ///
-/// Segments crossing monitor boundaries are clipped smoothly at the image edges.
-/// All white outer halos are painted before colored strokes so self-intersections
-/// and corners stay seamless.
+/// The path is rendered as a thin, semi-transparent dashed line and clicks as
+/// hollow concentric ripples so text and UI labels underneath stay legible.
+/// Segments crossing monitor boundaries clip smoothly at the image edges.
 fn mark_cursor_trail(monitor: &mut MonitorCapture, trail: &[(f64, f64)], clicks: &[CursorClick]) {
     if trail.len() < 2 && clicks.is_empty() {
         return;
@@ -299,92 +529,34 @@ fn mark_cursor_trail(monitor: &mut MonitorCapture, trail: &[(f64, f64)], clicks:
         )
     };
 
+    let mut mask = TrailMask::new(width, height);
+
     if trail.len() >= 2 {
         let pixel_points: Vec<(f64, f64)> = trail.iter().copied().map(to_pixels).collect();
+        rasterize_dashed_polyline(
+            &mut mask,
+            &pixel_points,
+            0.85 * scale,
+            7.5 * scale,
+            6.5 * scale,
+            LAYER_TRAIL,
+        );
         let end_point = *pixel_points.last().unwrap();
-        for (line_radius, end_radius, color) in [
-            (2.6 * scale, 4.2 * scale, TRAIL_HALO_COLOR),
-            (1.4 * scale, 2.6 * scale, TRAIL_LINE_COLOR),
-        ] {
-            for window in pixel_points.windows(2) {
-                draw_segment(&mut monitor.image, window[0], window[1], line_radius, color);
-            }
-            draw_segment(&mut monitor.image, end_point, end_point, end_radius, color);
-        }
+        mask.draw_segment(end_point, end_point, 2.2 * scale, LAYER_END_DOT);
     }
 
-    if !clicks.is_empty() {
-        let click_pixels: Vec<((f64, f64), ClickKind)> = clicks
-            .iter()
-            .map(|click| (to_pixels(click.position), click.kind))
-            .collect();
-        // Paint halos first so overlapping clicks never cut through each other's core.
-        for &(center, _) in &click_pixels {
-            draw_ring(
-                &mut monitor.image,
-                center,
-                12.0 * scale,
-                3.0 * scale,
-                TRAIL_HALO_COLOR,
-            );
-            draw_segment(
-                &mut monitor.image,
-                center,
-                center,
-                5.4 * scale,
-                TRAIL_HALO_COLOR,
-            );
-        }
-        for &(center, kind) in &click_pixels {
-            let color = match kind {
-                ClickKind::Left => LEFT_CLICK_COLOR,
-                ClickKind::Right => RIGHT_CLICK_COLOR,
-                ClickKind::Other => OTHER_CLICK_COLOR,
-            };
-            draw_ring(&mut monitor.image, center, 12.0 * scale, 1.8 * scale, color);
-            draw_segment(&mut monitor.image, center, center, 3.8 * scale, color);
-        }
+    for click in clicks {
+        let center = to_pixels(click.position);
+        let (ripple_layer, ring_layer) = match click.kind {
+            ClickKind::Left => (LAYER_LEFT_RIPPLE, LAYER_LEFT_RING),
+            ClickKind::Right => (LAYER_RIGHT_RIPPLE, LAYER_RIGHT_RING),
+            ClickKind::Other => (LAYER_OTHER_RIPPLE, LAYER_OTHER_RING),
+        };
+        mask.draw_ring(center, 14.0 * scale, 0.65 * scale, ripple_layer);
+        mask.draw_ring(center, 9.0 * scale, 1.0 * scale, ring_layer);
     }
-}
 
-fn draw_ring(
-    image: &mut RgbaImage,
-    center: (f64, f64),
-    radius: f64,
-    half_thickness: f64,
-    color: Rgba<u8>,
-) {
-    let w = f64::from(image.width());
-    let h = f64::from(image.height());
-    if w == 0.0 || h == 0.0 {
-        return;
-    }
-    let outer = radius + half_thickness;
-    let inner = (radius - half_thickness).max(0.0);
-    let min_xf = center.0 - outer;
-    let max_xf = center.0 + outer;
-    let min_yf = center.1 - outer;
-    let max_yf = center.1 + outer;
-    if max_xf < 0.0 || min_xf >= w || max_yf < 0.0 || min_yf >= h {
-        return;
-    }
-    let min_x = min_xf.floor().max(0.0) as u32;
-    let max_x = max_xf.ceil().min(w - 1.0) as u32;
-    let min_y = min_yf.floor().max(0.0) as u32;
-    let max_y = max_yf.ceil().min(h - 1.0) as u32;
-    let inner_sq = inner * inner;
-    let outer_sq = outer * outer;
-    for y in min_y..=max_y {
-        let dy = f64::from(y) - center.1;
-        let dy_sq = dy * dy;
-        for x in min_x..=max_x {
-            let dx = f64::from(x) - center.0;
-            let dist_sq = dx * dx + dy_sq;
-            if dist_sq >= inner_sq && dist_sq <= outer_sq {
-                image.put_pixel(x, y, color);
-            }
-        }
-    }
+    mask.blend_onto(&mut monitor.image);
 }
 
 fn draw_segment(
@@ -1814,7 +1986,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_trail_draws_segments_and_clicks_on_retina_and_clips_other_monitors() {
+    fn cursor_trail_draws_dashed_translucent_segments_and_hollow_clicks() {
         let mut left = MonitorCapture {
             x: -800,
             y: 0,
@@ -1829,6 +2001,7 @@ mod tests {
             logical_height: 600,
             image: solid_image(1600, 1200),
         };
+        let bg = *right.image.get_pixel(0, 0);
         let original_right = right.image.clone();
 
         // Stationary cursor with no clicks leaves the image untouched
@@ -1836,7 +2009,7 @@ mod tests {
         assert_eq!(right.image, original_right);
 
         // Path crossing from left monitor (-200, 300) into right monitor (200, 300),
-        // with a left click on the left monitor and a right click on the right monitor.
+        // with a left click at (-200, 300) and a right click at (200, 100) off the line.
         let trail = vec![(-200.0, 300.0), (200.0, 300.0)];
         let clicks = vec![
             CursorClick {
@@ -1844,21 +2017,42 @@ mod tests {
                 kind: ClickKind::Left,
             },
             CursorClick {
-                position: (200.0, 300.0),
+                position: (200.0, 100.0),
                 kind: ClickKind::Right,
             },
         ];
         mark_cursor_trail(&mut left, &trail, &clicks);
         mark_cursor_trail(&mut right, &trail, &clicks);
 
-        // Midpoint on left monitor: logical (-100, 300) -> pixel (1400, 600) has trail orange
-        assert_eq!(left.image.get_pixel(1400, 600), &TRAIL_LINE_COLOR);
-        // Click center on left monitor: logical (-200, 300) -> pixel (1200, 600) has left-click color
-        assert_eq!(left.image.get_pixel(1200, 600), &LEFT_CLICK_COLOR);
-        // Midpoint on right monitor: logical (100, 300) -> pixel (200, 600) has trail orange
-        assert_eq!(right.image.get_pixel(200, 600), &TRAIL_LINE_COLOR);
-        // Right-click center on right monitor: logical (200, 300) -> pixel (400, 600) has right-click color
-        assert_eq!(right.image.get_pixel(400, 600), &RIGHT_CLICK_COLOR);
+        // Along the horizontal line on the right monitor (y = 600), dashing creates
+        // BOTH painted translucent pixels (blended with bg, not solid) AND untouched gaps.
+        let line_pixels: Vec<Rgba<u8>> =
+            (40..360).map(|x| *right.image.get_pixel(x, 600)).collect();
+        let painted_count = line_pixels.iter().filter(|&&p| p != bg).count();
+        let gap_count = line_pixels.iter().filter(|&&p| p == bg).count();
+        assert!(painted_count > 100, "expected visible dashes along trail");
+        assert!(gap_count > 80, "expected open gaps between dashes");
+        // Translucent blend preserves some of the underlying blue channel (bg[2] == 200)
+        let first_painted = line_pixels.into_iter().find(|&p| p != bg).unwrap();
+        assert!(
+            first_painted[0] > bg[0] && first_painted[2] > 40,
+            "trail pixel should be alpha-blended with background: {first_painted:?}"
+        );
+
+        // Right-click at (200, 100) -> pixel (400, 200), scale = 2.0:
+        // Hollow center stays completely untouched so text underneath stays legible.
+        assert_eq!(right.image.get_pixel(400, 200), &bg);
+        // Inner ring at radius 9 * scale = 18 px -> pixel (418, 200) is blended with violet.
+        let ring_pixel = *right.image.get_pixel(418, 200);
+        assert_ne!(ring_pixel, bg);
+        assert!(ring_pixel[0] > bg[0] && ring_pixel[2] > bg[2]);
+
+        // Left monitor also receives its half of the cross-monitor trail and left-click ring.
+        // Click at (-200, 300) -> pixel (1200, 600), ring at y = 600 - 18 = 582.
+        let left_ring = *left.image.get_pixel(1200, 582);
+        assert_ne!(left_ring, bg);
+        assert!(left_ring[0] > bg[0]);
+
         // Far away pixel untouched
         assert_eq!(
             right.image.get_pixel(1200, 1000),
