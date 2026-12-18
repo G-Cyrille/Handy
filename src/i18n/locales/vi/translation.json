@@ -647,9 +647,10 @@
           "permissionMissing": "Cho phép Handy trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình, sau đó khởi động lại Handy.",
           "scope": {
             "label": "Màn hình cần chụp",
-            "description": "Chụp màn hình dưới con trỏ hoặc ghép tất cả màn hình đang hoạt động thành một ảnh.",
+            "description": "Gửi màn hình ban đầu, mọi màn hình con trỏ đi qua trong khi ghi âm hoặc tất cả màn hình đang hoạt động.",
             "options": {
               "currentMonitor": "Màn hình hiện tại",
+              "visitedMonitors": "Màn hình đã đi qua",
               "allMonitors": "Tất cả màn hình"
             }
           },

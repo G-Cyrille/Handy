@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -120,9 +120,6 @@ static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 /// can be rotated live while recording via `cycle_active_capture_mode`.
 static ACTIVE_CAPTURE_MODE: Lazy<Mutex<OverlayCaptureMode>> =
     Lazy::new(|| Mutex::new(OverlayCaptureMode::Transcribe));
-
-/// Whether the current recording session already captured all active displays.
-static SESSION_HAS_ALL_MONITORS_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 fn overlay_mode_for_action(mode: PostProcessActionMode) -> OverlayCaptureMode {
     match mode {
@@ -220,14 +217,13 @@ pub fn cycle_active_capture_mode(app: AppHandle) -> Result<OverlayCaptureMode, S
     // needs screenshots and we don't already have the required capture.
     if is_t3_mode(next_overlay)
         && settings.t3_code_include_screenshots
-        && !SESSION_HAS_ALL_MONITORS_CAPTURE.load(Ordering::SeqCst)
+        && !app.state::<ScreenshotContext>().has_all_monitors_capture()
     {
         app.state::<ScreenshotContext>().begin_capture(
             ScreenshotCaptureScope::AllMonitors,
             settings.screenshot_cursor_highlight,
             settings.screenshot_focus_highlight,
         );
-        SESSION_HAS_ALL_MONITORS_CAPTURE.store(true, Ordering::SeqCst);
     }
 
     let payload = build_overlay_mode_payload(&settings, next_overlay, true);
@@ -820,7 +816,6 @@ impl ShortcutAction for TranscribeAction {
         *ACTIVE_CAPTURE_MODE
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = active_mode;
-        SESSION_HAS_ALL_MONITORS_CAPTURE.store(false, Ordering::SeqCst);
 
         // The microphone is already recording while the screenshot is grabbed.
         // Keep capture before the overlay so Handy never appears in its own
@@ -841,9 +836,6 @@ impl ShortcutAction for TranscribeAction {
                 settings.screenshot_cursor_highlight,
                 settings.screenshot_focus_highlight,
             );
-            if scope == ScreenshotCaptureScope::AllMonitors {
-                SESSION_HAS_ALL_MONITORS_CAPTURE.store(true, Ordering::SeqCst);
-            }
         }
         let screenshot_elapsed = screenshot_started.elapsed();
 
@@ -928,7 +920,11 @@ impl ShortcutAction for TranscribeAction {
         let cancel_generation = rm.cancel_generation();
         // Own the screenshot from here on: the context is empty again, and the
         // bytes are dropped with this task if the dictation doesn't get saved.
-        let pending_screenshot = app.state::<ScreenshotContext>().take_pending();
+        let pending_screenshot = if is_t3_code {
+            app.state::<ScreenshotContext>().take_pending_all()
+        } else {
+            app.state::<ScreenshotContext>().take_pending()
+        };
 
         tauri::async_runtime::spawn(async move {
             let _guard = FinishGuard(ah.clone(), Arc::clone(&tm));

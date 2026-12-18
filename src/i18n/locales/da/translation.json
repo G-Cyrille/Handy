@@ -647,9 +647,10 @@
           "permissionMissing": "Tillad Handy under Systemindstillinger › Anonymitet og sikkerhed › Skærmoptagelse, og genstart derefter Handy.",
           "scope": {
             "label": "Skærme, der skal optages",
-            "description": "Optager skærmen under markøren eller samler alle aktive skærme i ét billede.",
+            "description": "Sender startskærmen, hver skærm markøren besøger under optagelsen, eller alle aktive skærme.",
             "options": {
               "currentMonitor": "Aktuel skærm",
+              "visitedMonitors": "Besøgte skærme",
               "allMonitors": "Alle skærme"
             }
           },

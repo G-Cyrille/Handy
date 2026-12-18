@@ -1876,7 +1876,7 @@ export type RetiredModel = { id: string; name: string; size_mb: number; replacem
 /**
  * Which displays to include in screenshot context for AI post-processing.
  */
-export type ScreenshotCaptureScope = "current_monitor" | "all_monitors"
+export type ScreenshotCaptureScope = "current_monitor" | "visited_monitors" | "all_monitors"
 export type SecretMap = Partial<{ [key in string]: string }>
 export type SecureInputStatus = { 
 /**

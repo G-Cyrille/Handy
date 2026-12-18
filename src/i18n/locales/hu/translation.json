@@ -647,9 +647,10 @@
           "permissionMissing": "Allow Handy under System Settings › Privacy & Security › Screen Recording, then restart Handy.",
           "scope": {
             "label": "Screens to capture",
-            "description": "Capture the monitor under your cursor or compose every active monitor into one image.",
+            "description": "Send the starting monitor, every monitor your cursor visits while recording, or all active monitors.",
             "options": {
               "currentMonitor": "Current monitor",
+              "visitedMonitors": "Visited monitors",
               "allMonitors": "All monitors"
             }
           },

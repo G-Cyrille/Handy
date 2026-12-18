@@ -647,9 +647,10 @@
           "permissionMissing": "請在「系統設定 › 隱私權與安全性 › 螢幕錄製」中允許 Handy，然後重新啟動 Handy。",
           "scope": {
             "label": "要擷取的螢幕",
-            "description": "擷取游標所在的顯示器，或將所有使用中的顯示器合成一張圖片。",
+            "description": "傳送起始顯示器、錄音期間游標經過的每個顯示器，或所有使用中的顯示器。",
             "options": {
               "currentMonitor": "目前顯示器",
+              "visitedMonitors": "游標經過的顯示器",
               "allMonitors": "所有顯示器"
             }
           },

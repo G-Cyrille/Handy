@@ -647,9 +647,10 @@
           "permissionMissing": "Sta Handy toe onder Systeeminstellingen › Privacy en beveiliging › Schermopname en herstart Handy daarna.",
           "scope": {
             "label": "Schermen vastleggen",
-            "description": "Legt het scherm onder de cursor vast of voegt alle actieve schermen samen tot één afbeelding.",
+            "description": "Verzendt het startscherm, elk scherm dat de cursor tijdens het opnemen bezoekt, of alle actieve schermen.",
             "options": {
               "currentMonitor": "Huidig scherm",
+              "visitedMonitors": "Bezochte schermen",
               "allMonitors": "Alle schermen"
             }
           },

@@ -647,9 +647,10 @@
           "permissionMissing": "Permita o Handy em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e reinicie o Handy.",
           "scope": {
             "label": "Telas a capturar",
-            "description": "Captura o monitor sob o cursor ou combina todos os monitores ativos em uma única imagem.",
+            "description": "Envia o monitor inicial, cada monitor visitado pelo cursor durante a gravação ou todos os monitores ativos.",
             "options": {
               "currentMonitor": "Monitor atual",
+              "visitedMonitors": "Monitores visitados",
               "allMonitors": "Todos os monitores"
             }
           },

@@ -647,9 +647,10 @@
           "permissionMissing": "Sistem Ayarları › Gizlilik ve Güvenlik › Ekran Kaydı altında Handy'ye izin verin, ardından Handy'yi yeniden başlatın.",
           "scope": {
             "label": "Yakalanacak ekranlar",
-            "description": "İmlecin altındaki monitörü yakalar veya tüm etkin monitörleri tek bir görüntüde birleştirir.",
+            "description": "Başlangıç monitörünü, kayıt sırasında imlecin uğradığı her monitörü veya tüm etkin monitörleri gönderir.",
             "options": {
               "currentMonitor": "Geçerli monitör",
+              "visitedMonitors": "Ziyaret edilen monitörler",
               "allMonitors": "Tüm monitörler"
             }
           },

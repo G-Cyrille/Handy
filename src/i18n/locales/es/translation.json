@@ -647,9 +647,10 @@
           "permissionMissing": "Permite Handy en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y luego reinicia Handy.",
           "scope": {
             "label": "Pantallas que capturar",
-            "description": "Captura el monitor bajo el cursor o combina todos los monitores activos en una sola imagen.",
+            "description": "Envía el monitor inicial, cada monitor por el que pase el cursor durante la grabación o todos los monitores activos.",
             "options": {
               "currentMonitor": "Monitor actual",
+              "visitedMonitors": "Monitores visitados",
               "allMonitors": "Todos los monitores"
             }
           },

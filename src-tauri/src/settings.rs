@@ -389,6 +389,7 @@ pub enum LanguageDetectionMode {
 pub enum ScreenshotCaptureScope {
     #[default]
     CurrentMonitor,
+    VisitedMonitors,
     AllMonitors,
 }
 
@@ -1674,6 +1675,14 @@ mod tests {
         assert_eq!(
             settings.screenshot_capture_scope,
             ScreenshotCaptureScope::CurrentMonitor
+        );
+        assert_eq!(
+            serde_json::to_string(&ScreenshotCaptureScope::VisitedMonitors).unwrap(),
+            "\"visited_monitors\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ScreenshotCaptureScope>("\"visited_monitors\"").unwrap(),
+            ScreenshotCaptureScope::VisitedMonitors
         );
         // Bindings default to empty; the load path merges the real defaults in.
         assert!(settings.bindings.is_empty());

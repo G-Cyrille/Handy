@@ -647,9 +647,10 @@
           "permissionMissing": "Tillåt Handy under Systeminställningar › Integritet och säkerhet › Skärminspelning och starta sedan om Handy.",
           "scope": {
             "label": "Skärmar att ta med",
-            "description": "Tar en bild av skärmen under markören eller sammanfogar alla aktiva skärmar till en bild.",
+            "description": "Skickar startskärmen, varje skärm som markören besöker under inspelningen, eller alla aktiva skärmar.",
             "options": {
               "currentMonitor": "Aktuell skärm",
+              "visitedMonitors": "Besökta skärmar",
               "allMonitors": "Alla skärmar"
             }
           },

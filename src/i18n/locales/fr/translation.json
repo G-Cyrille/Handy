@@ -647,9 +647,10 @@
           "permissionMissing": "Autorisez Handy dans Réglages Système › Confidentialité et sécurité › Enregistrement de l'écran, puis relancez Handy.",
           "scope": {
             "label": "Écrans à capturer",
-            "description": "Capture l'écran sous votre curseur ou compose tous les écrans actifs dans une seule image.",
+            "description": "Envoie l’écran de départ, chaque écran survolé par le curseur pendant l’enregistrement, ou tous les écrans actifs.",
             "options": {
               "currentMonitor": "Écran actuel",
+              "visitedMonitors": "Écrans survolés",
               "allMonitors": "Tous les écrans"
             }
           },
